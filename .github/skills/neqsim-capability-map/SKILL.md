@@ -625,7 +625,7 @@ The tested guides in `docs/physical_properties/` cover more than the short table
 | Sulfur species (S8, SO2, COS) | ⚠️ Partial |
 | Ionic species | ⚠️ Limited database |
 | Polymers | ⚠️ Few PC-SAFT parameters |
-| Refrigerants | ⚠️ Some available |
+| Refrigerants | ✅ Ammonia, CO2, light hydrocarbons, R12, R22, R23, R32, R125, R134a, R143a, R152a, R245fa, R1234yf, R1234ze(E), R1233zd(E), pseudo-pure R410A/R404A/R507A (phase equilibrium and energy only; no formation, Henry, UNIFAC or hydrate data) |
 | Specialty chemicals | ❌ Case-by-case |
 
 ---

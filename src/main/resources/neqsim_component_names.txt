@@ -186,3 +186,16 @@ nC29
 Hg++
 glycerol
 sulfur(S8)asphaltene
+R22
+R32
+R125
+R143a
+R152a
+R23
+R1234yf
+R1234ze(E)
+R245fa
+R1233zd(E)
+R410A
+R404A
+R507A

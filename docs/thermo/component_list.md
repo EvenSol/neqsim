@@ -353,15 +353,28 @@ ComponentNameResolver.isKnownName("isooctane");
 
 ## Refrigerants
 
+Parameters are fitted to reference equations of state; see
+[refrigeration systems](../process/equipment/refrigeration#refrigerants-and-property-accuracy) for
+the measured accuracy and for what these rows do not contain. Ammonia, CO2, propane, propene,
+ethylene, ethane and the butanes are also used as refrigerants and are listed in their own sections.
+
 | Component Name | Formula | CAS Number | MW (g/mol) | Notes |
 |----------------|---------|------------|------------|-------|
-| `R-134a` | C₂H₂F₄ | 811-97-2 | 102.03 | 1,1,1,2-Tetrafluoroethane |
-| `R-22` | CHClF₂ | 75-45-6 | 86.47 | Chlorodifluoromethane |
-| `R-32` | CH₂F₂ | 75-10-5 | 52.02 | Difluoromethane |
-| `R-125` | C₂HF₅ | 354-33-6 | 120.02 | Pentafluoroethane |
-| `R-143a` | C₂H₃F₃ | 420-46-2 | 84.04 | 1,1,1-Trifluoroethane |
-| `R-152a` | C₂H₄F₂ | 75-37-6 | 66.05 | 1,1-Difluoroethane |
-| `R-1234yf` | C₃H₂F₄ | 754-12-1 | 114.04 | 2,3,3,3-Tetrafluoropropene |
+| `R134a` | C₂H₂F₄ | 811-97-2 | 102.03 | 1,1,1,2-Tetrafluoroethane |
+| `R12` | CCl₂F₂ | 75-71-8 | 120.91 | Dichlorodifluoromethane |
+| `R22` | CHClF₂ | 75-45-6 | 86.47 | Chlorodifluoromethane |
+| `R32` | CH₂F₂ | 75-10-5 | 52.02 | Difluoromethane |
+| `R125` | C₂HF₅ | 354-33-6 | 120.02 | Pentafluoroethane |
+| `R143a` | C₂H₃F₃ | 420-46-2 | 84.04 | 1,1,1-Trifluoroethane |
+| `R152a` | C₂H₄F₂ | 75-37-6 | 66.05 | 1,1-Difluoroethane |
+| `R23` | CHF₃ | 75-46-7 | 70.01 | Trifluoromethane |
+| `R1234yf` | C₃H₂F₄ | 754-12-1 | 114.04 | 2,3,3,3-Tetrafluoropropene |
+| `R1234ze(E)` | C₃H₂F₄ | 29118-24-9 | 114.04 | trans-1,3,3,3-Tetrafluoropropene |
+| `R1233zd(E)` | C₃H₂ClF₃ | 102687-65-0 | 130.50 | trans-1-Chloro-3,3,3-trifluoropropene |
+| `R245fa` | C₃H₃F₅ | 460-73-1 | 134.05 | 1,1,1,3,3-Pentafluoropropane |
+| `R410A` | blend | none | 72.59 | R32/R125 50/50 % by mass, pseudo-pure |
+| `R404A` | blend | none | 97.60 | R125/R143a/R134a 44/52/4 % by mass, pseudo-pure |
+| `R507A` | blend | none | 98.86 | R125/R143a 50/50 % by mass, pseudo-pure |
 
 ## Mercury Compounds
 

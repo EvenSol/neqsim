@@ -2,7 +2,7 @@
 name: neqsim-utility-design
 version: "1.0.0"
 description: "Utility-system design with NeqSim and MCP designUtilities: Boiler, Deaerator, NitrogenSystem, SteamNetwork, UtilitySystemDesigner, screening RefrigerationCycle and the rigorous multi-level RefrigerationSystem (economizers, inter-cooling, cascades, chiller integration). USE WHEN: sizing a utility duty/flow/power, simulating a refrigeration cycle, estimating utility CO2 and cost, or building a steam header balance. Levels: neqsim-utilities-specification; duties: neqsim-heat-integration."
-last_verified: "2026-11-26"
+last_verified: "2026-11-29"
 ---
 
 # NeqSim Utility Design Skill
@@ -116,13 +116,19 @@ List<String> warnings = ref.getWarnings(); // loads colder than their level allo
 
 **Refrigerant model.** `setRefrigerant(name)` picks the equation of state; do not swap it without a
 reason: `SystemAmmoniaEos` for ammonia, `SystemGERG2008Eos` for CO2, `SystemPrMathiasCopeman` for
-the rest. Measured on 2026-11-26 against NIST saturation data and the Tillner-Roth and Baehr R134a
-equation (saturation pressure / latent heat error): ammonia and CO2 below 0.1 %; propane, ethane and
-the butanes within 0.5 % / 0.7 % (plain Peng-Robinson is +2.1 % for isobutane at its boiling point);
-R134a within 0.3 % / 2.0 %; R12 within 0.5 %; propene +0.7 % and ethylene +1.5 % at the boiling
-point (no Mathias-Copeman parameters, standard Peng-Robinson function). Another single-component
-model goes in through `RefrigerantFluid.of(name, fluid)` and is rejected when its saturation states
-are not in equilibrium, as GERG-2008 is for propane at 41 C.
+the rest. In the database: propane, propene, ethylene, ethane, butanes, R12, R22, R23, R32, R125,
+R134a, R143a, R152a, R245fa, R1234yf, R1234ze(E), R1233zd(E) and the pseudo-pure blends R410A,
+R404A, R507A. Measured on 2026-11-29 against the CoolProp 8.1.0 reference equations at 0.62, 0.75
+and 0.88 of the critical temperature: saturation pressure within 0.3 % for all; latent heat within
+1.1 % for the hydrocarbons, R12, R22, R125, R245fa and the HFOs, within 2.0 % for R134a, 2.2 % for
+R404A and R507A, 2.9 % for R143a, R152a and R23, 3.7 % for R410A and 4.9 % for R32 (always high,
+so mass flow is low). Ammonia and CO2 are below 0.1 % against NIST data. R407C is not available
+(7 K glide). Another single-component model goes in through `RefrigerantFluid.of(name, fluid)` and
+is rejected when its saturation states are not in equilibrium, as GERG-2008 is for propane at 41 C.
+
+**Halocarbon rows are for phase equilibrium and energy only.** They have no formation data, Henry
+constants, UNIFAC groups, hydrate, CPA or PC-SAFT parameters, and cubic liquid density is up to
+14 % low (R32). Regenerate them with `devtools/fit_refrigerant_parameters.py`, never by hand.
 
 **Ammonia with a cubic or CPA model.** The database ideal-gas heat capacity of ammonia was 16 to
 42 % high until 2026-11-26, and its SRK and Peng-Robinson Mathias-Copeman parameters gave saturation
@@ -130,7 +136,7 @@ pressures 70 % low. Both are corrected; ammonia heat duties and discharge temper
 before that date with SRK, PR or CPA are not comparable.
 
 **Carnot fraction.** Measured the same day at -35 C / 35 C and 0.75 isentropic efficiency:
-single-stage propane 0.514, propene 0.518, R134a 0.520, ammonia 0.554; with a geometric-mean flash
+single-stage propane 0.514, propene 0.517, R134a 0.520, ammonia 0.554; with a geometric-mean flash
 economizer 0.611, 0.607, 0.617, 0.579. Use these, not a guess, for `RefrigerationCycle`.
 
 ## NitrogenSystem
@@ -239,7 +245,8 @@ wiring any utility flowsheet into a closed optimization loop.
 - `UtilitySystemDesigner` counts a `RefrigerationSystem` as its condenser duty plus its compressor
   shaft load, and skips the coolers bound to it. Without one in the flowsheet, sub-ambient coolers
   are still booked as cooling water.
-- Halocarbons: only R134a and R12 are in the component database.
+- Blends: R410A, R404A and R507A are pseudo-pure components; R407C and other high-glide blends are
+  not available.
 - The `utilitydesign` classes are screening models: no detailed mechanical, control, or transient design.
 - Set the mixing rule and run the flowsheet **before** `UtilitySystemDesigner.fromProcessSystem`.
 

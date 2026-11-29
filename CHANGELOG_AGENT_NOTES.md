@@ -9,6 +9,23 @@
 
 ---
 
+## 2026-11-29 — Halocarbon refrigerants added to the component database
+
+- New components: `R22`, `R32`, `R125`, `R143a`, `R152a`, `R23`, `R1234yf`, `R1234ze(E)`, `R1233zd(E)`, `R245fa` and
+  the pseudo-pure blends `R410A`, `R404A`, `R507A`. Aliases `R1234ze`, `R1233zd`, `R507` resolve. Parameters are fitted
+  to the CoolProp 8.1.0 reference equations by `devtools/fit_refrigerant_parameters.py`; `RefrigerantDatabaseTest`
+  checks them. Saturation pressure within 0.3 %; latent heat within 1 to 3 %, 3.7 % for R410A and 4.9 % for R32.
+- Changed: the `R134a` and `R12` rows are rebuilt from the same source. They were copies of an H2S row and are now
+  non-associating, not hydrate formers, and have no PC-SAFT or CPA parameters and zero formation properties.
+  Migration: CPA or hydrate calculations that included R134a or R12 change; those results were not physical.
+- Changed: `propene` and `ethylene` get Mathias-Copeman parameters for SRK and Peng-Robinson, so
+  `SystemSrkMathiasCopeman`, `SystemPsrkEos`, `SystemPrMathiasCopeman` and the UMR models change slightly for them.
+- Limits: the halocarbon rows have no formation data, Henry constants (not in `HenryWaterCoverage.csv`), UNIFAC
+  groups (recorded in `unifac_known_issues.tsv`), hydrate, CPA or PC-SAFT parameters. `R407C` is not included.
+- Updated: `docs/process/equipment/refrigeration.md`, `docs/thermo/component_list.md` (it listed refrigerants under
+  names that did not exist), `docs/thermo/component_database_guide.md`; `neqsim-utility-design` and
+  `neqsim-capability-map` skills.
+
 ## 2026-11-26 — Rigorous refrigeration system, signal-source execution ordering, refrigerant parameter corrections
 
 - New: `neqsim.process.equipment.refrigeration.RefrigerationSystem`, a process unit for multi-level vapour-compression

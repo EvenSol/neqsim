@@ -32,7 +32,7 @@ refrigerant equation of state; nothing is scaled from a Carnot reference.
 `RefrigerationSystem.getCarnotFraction()` returns the value to pass to
 `RefrigerationCycle.setCycleEfficiency` when the screening model has to reproduce a rigorous cycle.
 Measured on 2026-11-26 for a single-stage cycle at -35 C evaporating, 35 C condensing and 0.75
-isentropic efficiency: propane 0.514, propene 0.518, R134a 0.520, ammonia 0.554. A flash economizer
+isentropic efficiency: propane 0.514, propene 0.517, R134a 0.520, ammonia 0.554. A flash economizer
 at the geometric-mean pressure raises these to 0.611, 0.607, 0.617 and 0.579. The screening default
 of 0.55 therefore fits a single-stage cycle and is conservative for an economized one.
 
@@ -218,57 +218,94 @@ equipment it serves.
 
 ## Refrigerants and property accuracy
 
-`setRefrigerant(name)` accepts a NeqSim component name or an ASHRAE designation (R717, R744, R290,
-R1270, R1150, R170, R600, R600a, R134a, R12) and selects the equation of state:
+`setRefrigerant(name)` accepts a NeqSim component name or an ASHRAE designation and selects the
+equation of state:
 
 | Refrigerant | Model selected |
 |-------------|----------------|
-| Ammonia | `SystemAmmoniaEos`, the reference equation |
-| CO2 | `SystemGERG2008Eos` |
-| All others | `SystemPrMathiasCopeman`: Peng-Robinson with the Mathias-Copeman temperature function. A component without Mathias-Copeman parameters in the database (propene, ethylene, R12) gets the standard Peng-Robinson function |
+| Ammonia (R717) | `SystemAmmoniaEos`, the reference equation |
+| CO2 (R744) | `SystemGERG2008Eos` |
+| Propane (R290), propene (R1270), ethylene (R1150), ethane (R170), n-butane (R600), isobutane (R600a) | `SystemPrMathiasCopeman` |
+| R22, R32, R125, R134a, R143a, R152a, R23, R12 | `SystemPrMathiasCopeman` |
+| R1234yf, R1234ze(E), R1233zd(E), R245fa | `SystemPrMathiasCopeman` |
+| R410A, R404A, R507A | `SystemPrMathiasCopeman`, as pseudo-pure fluids |
 
-The choice rests on this measurement of 2026-11-26. Errors are in saturation pressure and latent
-heat. The yardstick is NIST saturation data, the Tillner-Roth and Baehr (1994) vapour-pressure
-equation for R134a, and for ammonia the reference equation at 220 to 380 K.
+`SystemPrMathiasCopeman` is Peng-Robinson with the Mathias-Copeman temperature function. `R1234ze`,
+`R1233zd` and `R507` are accepted without the isomer or blend suffix.
 
-| Refrigerant | Points | Selected model | Plain Peng-Robinson, for comparison |
-|-------------|--------|----------------|-------------------------------------|
-| Ammonia | -33.3 C, 30 C | below 0.1 %, below 0.1 % | up to +1.3 %, up to +4 % |
-| CO2 | -40 C, -20 C | below 0.1 %, below 0.1 % | up to -1.6 %, up to +1.6 % |
-| Propane | -40, 0, 30, 50 C | within 0.5 %, within 0.7 % | within 0.4 % and 0.6 % here, but +2.2 % in pressure at -70 C |
-| Isobutane | -11.8 C | 0.0 %, +0.2 % | +2.1 %, -1.2 % |
-| n-Butane, ethane | boiling point | within 0.5 %, within 0.5 % | within 0.7 %, within 0.4 % |
-| R134a | -40, -26.1, 0, 30, 60 C | within 0.3 %, +0.6 to +2.0 % | within 0.6 %, -0.2 to +2.3 % |
-| R12 | -29.8, 0, 30 C | within 0.5 %, +0.1 % at the boiling point | same model |
-| Propene | -47.6 C, 30 C | +0.7 %, +0.1 % in pressure; -0.7 % in latent heat | same model |
-| Ethylene | -103.8 C | +1.5 %, -1.2 % | same model |
+### Measured accuracy
 
-A cubic equation with a fitted temperature function still carries its vapour-volume error into the
-latent heat. That is the 2 % for R134a above 0 C, and for ammonia it reaches +4.5 % with 3 % low
-vapour density, which is why ammonia uses the reference equation.
+Measured on 2026-11-29 at 0.62, 0.75 and 0.88 of the critical temperature against the reference
+equations of state in CoolProp 8.1.0; ammonia and CO2 on 2026-11-26 against NIST saturation data.
+The comparison runs in `RefrigerantDatabaseTest`.
+
+| Refrigerant | Saturation pressure | Latent heat at 0.62 / 0.75 / 0.88 of the critical temperature | Saturated vapour density |
+|-------------|---------------------|------------------------|-----------------|
+| Ammonia, CO2 | below 0.1 % | below 0.1 % | not compared |
+| Propene, ethylene | within 0.3 % | within 0.6 % | within 0.9 % |
+| R12, R1234ze(E), R1233zd(E), R245fa, R125 | within 0.3 % | within 0.9 % | within 1.2 % |
+| R22, R1234yf | within 0.3 % | within 1.1 % | within 1.5 % |
+| R134a | within 0.3 % | +0.6 / +1.5 / +2.0 % | within 1.9 % |
+| R143a, R152a, R23 | within 0.3 % | +1.0 / +2.1 / +2.9 % | within 3.0 % |
+| R404A, R507A | within 0.2 % | +1.7 / +1.7 / +2.2 % | within 2.1 % |
+| R410A | within 0.1 % | +1.7 / +2.6 / +3.7 % | within 3.8 % |
+| R32 | within 0.3 % | +1.4 / +3.3 / +4.9 % | within 5.2 % |
+
+Propane, ethane and the butanes were measured on 2026-11-26 against NIST saturation data: pressure
+within 0.5 %, latent heat within 0.7 %.
+
+The saturation pressure is fitted, so its error stays small. The latent heat and vapour density
+carry the volume error of a cubic equation, which grows with polarity and towards the critical
+point. R32, and R410A which is 70 mol % R32, are the least accurate: expect the refrigerant mass
+flow of an R32 cycle to be 1.5 to 3.5 % low at usual evaporating temperatures. The vapour density is
+low by about the same amount, so the error largely cancels in the suction volume flow. NeqSim has no
+reference equation for these fluids.
 
 The ideal R134a cycle between 0.14 and 0.8 MPa in Cengel and Boles has a COP of 3.97; the model
 reproduces it within 3 %.
 
-### Database parameters corrected for refrigerants
+### Blends
 
-These corrections are in the component database and apply to every NeqSim model that reads the
-parameter, not only to refrigeration.
+R410A, R404A and R507A are single database components fitted to the CoolProp pseudo-pure
+equations, with the saturation pressure taken as the mean of the bubble and dew pressure. This is
+exact enough for R507A (an azeotrope) and R410A (glide below 0.2 K). R404A has a glide of about
+0.8 K that the single component does not show. R407C, with a glide of about 7 K, is not included
+because a single component cannot represent it. The blend components have no CAS number or formula
+and must not be used for reaction or element balances.
 
-| Component | Parameter | Before | Now |
-|-----------|-----------|--------|-----|
-| Ammonia | Ideal-gas heat capacity | 16 % high at 200 K, 25 % at 300 K, 42 % at 500 K | Poling, Prausnitz and O'Connell polynomial, within 0.4 % of the reference equation from 200 to 500 K and of JANAF at 1000 K |
-| Ammonia | Mathias-Copeman parameters for SRK (`SystemSrkMathiasCopeman`, `SystemPsrkEos`) | The published PSRK constants of methanol; saturation pressure 70 % low | Fitted to the reference equation, within 0.3 % from 220 to 380 K |
-| Ammonia | Mathias-Copeman parameters for Peng-Robinson | Saturation pressure 76 % low | Fitted to the reference equation, within 0.2 % from 220 to 380 K |
-| R134a | Critical temperature, critical pressure, acentric factor, molar mass, boiling point | 100.85 C, 40.7 bara, 0.332, 102.0, -26.55 C | 101.06 C, 40.593 bara, 0.32684, 102.032, -26.07 C |
-| R134a | Mathias-Copeman parameters for SRK and Peng-Robinson | SRK: the PSRK constants of CO2, pressure 38 % high. Peng-Robinson: none | Fitted to the Tillner-Roth and Baehr equation, within 0.5 % from 215 to 360 K |
-| R134a, R12 | Ideal-gas heat capacity | All zero; compressor calculations failed | McLinden (1989) for R134a, within 0.5 % of the Tillner-Roth and Baehr value from 250 to 400 K; Reid, Prausnitz and Poling for R12 |
-| R12 | Critical temperature, critical pressure, acentric factor, molar mass, boiling point | 111.85 C, 41.4 bara, 0.176, 121.0, -30.15 C | 111.97 C, 41.361 bara, 0.17948, 120.913, -29.75 C |
-| R12 | Mathias-Copeman parameters for SRK | The PSRK constants of CO2 | Removed; the standard SRK temperature function applies |
+### Database parameters for refrigerants
 
-Results for ammonia with a cubic or CPA equation of state change with the heat-capacity
+`devtools/fit_refrigerant_parameters.py` fits these parameters to CoolProp and writes the database
+rows; it prints the fit quality. They are in the component database and apply to every NeqSim model
+that reads them, not only to refrigeration.
+
+| Parameter | Source and fit |
+|-----------|----------------|
+| Critical temperature and pressure, acentric factor, molar mass, boiling point, critical volume | Reference-equation values |
+| Ideal-gas heat capacity | Fourth-order polynomial fitted from 150 K (blends 200 K) to 700 K; within 0.4 %, HFO refrigerants within 1.1 % |
+| Mathias-Copeman parameters for SRK and for Peng-Robinson | Fitted to saturation pressure from 0.5 to 0.97 of the critical temperature; SRK within 0.8 %, Peng-Robinson within 0.6 % |
+| Heat of vaporisation correlation, saturated-liquid viscosity and thermal conductivity, parachor | Fitted to the reference equations |
+| Lennard-Jones parameters | Estimated from the critical volume and temperature |
+| Dipole moment | Literature values |
+
+Components and what changed:
+
+| Component | Change |
+|-----------|--------|
+| R22, R32, R125, R143a, R152a, R23, R1234yf, R1234ze(E), R1233zd(E), R245fa, R410A, R404A, R507A | New on 2026-11-29 |
+| R134a, R12 | Rows rebuilt on 2026-11-29. The earlier rows were copies of an H2S row: two association sites, H2S hydrate constants and PC-SAFT parameters, a water heat-of-vaporisation correlation, all-zero heat capacity, and for SRK the published PSRK Mathias-Copeman constants of CO2. They are now non-associating and not hydrate formers |
+| Propene, ethylene | Mathias-Copeman parameters for SRK and Peng-Robinson added on 2026-11-29; the saturation pressure error at the boiling point fell from +0.7 % and +1.5 % to 0.2 % |
+| Ammonia | Corrected on 2026-11-26. The ideal-gas heat capacity was 16 % high at 200 K, 25 % at 300 K and 42 % at 500 K and is now the Poling, Prausnitz and O'Connell polynomial, within 0.4 % of the reference equation. The SRK Mathias-Copeman parameters were the published PSRK constants of methanol (saturation pressure 70 % low) and the Peng-Robinson ones gave a pressure 76 % low; both are refitted to the reference equation, within 0.3 % from 220 to 380 K |
+
+Results for ammonia with a cubic or CPA equation of state changed with the heat-capacity
 correction: enthalpies, heat duties and compressor discharge temperatures. The ammonia critical
 constants are unchanged, because the CPA parameters were fitted with them.
+
+What the new rows do not have: enthalpy and Gibbs energy of formation, Henry constants in water,
+UNIFAC groups, hydrate, PC-SAFT and CPA parameters, and a fitted volume correction. Liquid density
+from the cubic equation is 2 % low for R134a, 8 % for R410A and 14 % for R32. The halocarbons can be
+used in phase-equilibrium and energy calculations, not in reaction equilibrium or hydrate
+calculations.
 
 ### Supplying another model
 
@@ -300,8 +337,8 @@ without flash vessels. `run()` throws an `IllegalStateException` carrying the sa
 
 ## Limits
 
-- Single-component refrigerants only. A mixture is rejected; use the dominant component, or
-  `LNGProcessBuilder` for mixed-refrigerant cycles.
+- Single-component refrigerants only, plus the pseudo-pure blends R410A, R404A and R507A. A mixture
+  is rejected; use the dominant component, or `LNGProcessBuilder` for mixed-refrigerant cycles.
 - Subcritical condensing only. Transcritical CO2 is not modelled; cascade it.
 - Steady state. Evaporators and the condenser are heat balances with a temperature approach, not
   rated exchangers, and compressor stages use a fixed isentropic efficiency. For a performance

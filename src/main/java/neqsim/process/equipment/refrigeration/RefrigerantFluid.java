@@ -133,6 +133,22 @@ public class RefrigerantFluid implements Serializable {
     names.put("r728", "nitrogen");
     names.put("r134a", "R134a");
     names.put("r12", "R12");
+    names.put("r1233zd(e)", "R1233zd(E)");
+    names.put("r1234yf", "R1234yf");
+    names.put("r1234ze(e)", "R1234ze(E)");
+    names.put("r125", "R125");
+    names.put("r143a", "R143a");
+    names.put("r152a", "R152a");
+    names.put("r22", "R22");
+    names.put("r23", "R23");
+    names.put("r245fa", "R245fa");
+    names.put("r32", "R32");
+    names.put("r404a", "R404A");
+    names.put("r410a", "R410A");
+    names.put("r507a", "R507A");
+    names.put("r1233zd", "R1233zd(E)");
+    names.put("r1234ze", "R1234ze(E)");
+    names.put("r507", "R507A");
     return names;
   }
 

@@ -11,6 +11,7 @@ refrigerant equation of state; nothing is scaled from a Carnot reference.
 
 ## Contents
 
+- [Generate a P&ID and test its temperature controller](#generate-a-pid-and-test-its-temperature-controller)
 - [Which model to use](#which-model-to-use)
 - [What the cycle contains](#what-the-cycle-contains)
 - [Gas chilling example](#gas-chilling-example)
@@ -334,6 +335,120 @@ critical temperature, and is correct for propane at 0 C.
 `validateSetup()` reports a missing refrigerant or level, a level at or above the condensing
 temperature, a condensing temperature at or above the critical temperature, and flash inter-cooling
 without flash vessels. `run()` throws an `IllegalStateException` carrying the same message.
+
+## Heat recovery and heat pumps
+
+Use the same vapour-compression system for a heat pump. Specify the available
+evaporator load and the heating-medium temperatures at the condenser. This
+example warms returning water from 35 to 50 °C and assumes full condenser
+heat recovery. Method arguments follow the flow direction through the condenser
+(inlet 35 °C, outlet 50 °C). A 5 K approach means condensation at 55 °C.
+
+```java
+RefrigerationSystem pump = new RefrigerationSystem("water heating");
+pump.setRefrigerant("ammonia");
+pump.setCondenserCoolingMedium(35.0, 50.0, 5.0, "C");
+pump.setCoolingMediumHeatCapacity(4180.0); // mean water Cp, J/(kg K)
+pump.setDriverEfficiency(0.90);
+pump.addLevel("source", 5.0, "C").addFixedDuty("recovered heat", 100.0, "kW");
+pump.run();
+double deliveredKW = pump.getCondenserDuty("kW");
+double electricalKW = pump.getElectricalPower("kW");
+double heatingCOP = pump.getHeatingCOPElectrical();
+double waterKgPerSec = pump.getCoolingMediumFlow("kg/sec");
+```
+
+The model delivers 129.65 kW to 2.07 kg/s of water and draws 32.94 kW of
+electricity, giving a heating COP of 3.94. The fluid energy balance uses shaft
+power. Motor losses are outside the refrigerant circuit. With partial heat
+recovery, divide the useful heat actually delivered by electrical input and
+include pumps and fans when reporting plant COP. The source duty in this example
+is specified. Bind a real source cooler with `addCooler` to follow its duty.
+
+| Medium or duty | Inputs and property basis |
+|---|---|
+| Water heated or cooled sensibly | Use condenser-medium inlet/outlet temperature, approach (K), and mean mass heat capacity in J/(kg K). The unit defaults to 4186. Use reference-water enthalpies at actual pressure over a wide temperature span. |
+| Once-through seawater | Register the solved condenser using `addCondenserTo` on a fresh `CoolingWaterSystem`. Set its supply/return temperatures, pressure (bara), reference salinity (g/kg solution), system pressure drop (bar), pump efficiency and zero tower-fan fraction. It calculates flow from the reference enthalpy difference. [Water and seawater models](reference_cooling_water) |
+| Glycol/water, brine or thermal oil | Supply composition and operating pressure. Use a validated mean Cp for a narrow, single-liquid range or size the medium flow from its own model or tabulated enthalpy rise. Check freezing and boiling margins for that concentration. |
+| Evaporator source or a phase-changing utility | Bind the process cooler and use its enthalpy duty. Specify the temperature approach separately. A constant-Cp liquid calculation does not represent latent heat. |
+
+As a check on the choice of cooling medium, a 1 MW condenser heating water
+from 20 to 30 °C at 4 bara requires 23.92 kg/s of fresh water or 25.00 kg/s
+of seawater at 35 g/kg reference salinity in `CoolingWaterSystem`. For the
+heat-pump example, the reference fresh-water calculation gives 2.069 kg/s at
+4 bara, compared with 2.068 kg/s using the specified mean heat capacity.
+
+For a service with known supply and return enthalpies, `UtilityEnergyBus`
+accepts two `ThermalUtilityState` values with temperature (K), absolute pressure (Pa)
+and specific enthalpy (J/kg). Its `getMassFlowForDuty` uses the enthalpy
+difference. This also supports hot-oil and steam service when the project
+supplies appropriate fluid properties and states. A utility grade label
+alone does not supply a fluid composition or a property correlation.
+
+## Plot the solved process
+
+Use pressure–enthalpy to read specific work, evaporation duty and valve
+enthalpy; pressure–entropy to compare each compression with an isentropic
+reference; and temperature–entropy to see condensation and evaporation.
+The calculation and the saturation limits must use the same refrigerant
+and property reference. Connections between reported states are schematic.
+A separate T–Q diagram shows hot and cold composites of a solved LNG exchanger.
+
+![Calculated three-level propane cycle on pressure–enthalpy, pressure–entropy and temperature–entropy axes](figures/c3mr-propane-cycle.svg)
+
+From a NeqSim checkout with Matplotlib 3.7+ and NumPy, pass the live solved
+objects from the Java/Python bridge to the plotting helper:
+
+```python
+from runpy import run_path
+
+plots = run_path(".github/skills/neqsim-utility-design/scripts/refrigeration_diagrams.py")
+plots["plot_cycle"](pump).savefig("heat-pump.svg")
+plots["plot_exchanger"](main_exchanger).savefig("temperature-duty.svg")
+```
+
+Use [the C3MR comparison](../lng_liquefaction#compare-one-and-three-propane-levels)
+for a complete train example.
+
+## Generate a P&ID and test its temperature controller
+
+Use the existing `ProcessSystem` for both exports. For staged C3MR, get it from
+`model.getProcessSystem()`. For a heat pump, add the configured
+`RefrigerationSystem` to a `ProcessSystem`.
+
+| Deliverable | Entry point | What to inspect |
+| --- | --- | --- |
+| Native DEXPI 2.0.1 Plant XML | `Dexpi201XmlWriter.writeAndAssess(process, file, metadata)` | Check the returned schema and profile assessment, the heat-exchanger nozzles and the directed refrigerant connections. |
+| Graphical P&ID | `DexpiXmlWriter.writeForPyDexpi(process, xmlFile)` followed by `DexpiXmlSvgRenderer.render(xmlFile, svgFile)` | Zoom in on equipment, flow arrows, the sensor and its actuating signal. The SVG is rendered from the Proteus-compatible XML. |
+
+Each package contributes its condenser, compressor stages, expansion valves and
+configured flash drums. A cooler bound with `level.addCooler(cooler)` appears
+once, with its process and refrigerant connections. Two packages linked with
+`RefrigerationLoad.cascadeCondenser(cold)` share the same exchanger. Each fixed
+duty represents one evaporator service. Projected ports show where material
+flows. Header fabrication, actual nozzle counts, installed valve bodies and
+nominal pipe sizes require project data. Retain supplied sizes or complete
+the [engineering sizing and P&ID workflow](../../pid-design-synthesis.md#show-equipment-and-line-sizes-on-a-professional-pid)
+before issuing a drawing.
+
+To test a loop, start from the solved process. Configure the chiller with its
+design mass flow, inlet, outlet and refrigerant temperatures using
+`configureDynamicTemperatureControl`, then call `setCalculateSteadyState(false)`.
+Attach a temperature transmitter to the outlet, set it as the controller's
+transmitter, and attach the controller to the chiller. Register both devices
+with the process so the graphical P&ID includes the closed loop. Step the
+process with `runTransient`. Use `setDynamicCoolingUtilityAvailable(false)`
+for complete utility loss. Use the [governed native instrumentation workflow](../../engineering/dexpi-guide.md)
+to materialize instrument functions and signal lines in native DEXPI.
+
+The [executable C3MR example](https://github.com/equinor/neqsim/blob/master/src/test/java/neqsim/process/processmodel/dexpi/RefrigerationPlantProjectionTest.java)
+isolates the first feed chiller from the solved three-level model. A 10 °C
+increase in inlet temperature raises it to 35 °C. After 180 s the controller
+holds the outlet at 0.32 °C against a 0 °C setpoint, with the cooling valve
+54.69% open. After a further 60 s with cooling unavailable, the outlet reaches
+34.89 °C and the valve reaches 100%. These results exercise the chiller,
+transmitter, controller and valve-response model. The package continues to
+use its steady-state cycle for refrigerant power and duty.
 
 ## Limits
 

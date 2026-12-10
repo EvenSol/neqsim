@@ -128,6 +128,9 @@ public class TwoPhaseFixedStaggeredGridSolver extends TwoPhasePipeFlowSolver
   /** Track phases that have disappeared during simulation. */
   private boolean[] phasePresent = {true, true, true};
 
+  /** Interphase transfer rate applied in each node for each component, positive from gas to liquid [mol/s]. */
+  private transient double[][] appliedMassTransferRate;
+
   /** Cumulative mass transfer for monitoring. */
   private double[][] cumulativeMassTransfer;
 
@@ -292,6 +295,7 @@ public class TwoPhaseFixedStaggeredGridSolver extends TwoPhasePipeFlowSolver
     pipe.getNode(0).calcFluxes();
 
     int numComponents = pipe.getNode(0).getBulkSystem().getPhases()[0].getNumberOfComponents();
+    appliedMassTransferRate = new double[numberOfNodes][numComponents];
 
     for (int i = 1; i < numberOfNodes - 1; i++) {
       // Copy mole state from previous node (i-1) to current node (i)
@@ -515,6 +519,11 @@ public class TwoPhaseFixedStaggeredGridSolver extends TwoPhasePipeFlowSolver
       double minMolesThreshold = Math.max(massTransferConfig.getAbsoluteMinMoles(),
           totalSystemMoles * massTransferConfig.getMinMolesFraction());
 
+      // Gas-phase moles of each component at phase equilibrium. The transfer over one node is an explicit step of
+      // flux times contact area, which for large interfacial areas (bubble flow) exceeds what the driving force can
+      // deliver. Interphase transfer can bring the node to equilibrium but never past it.
+      double[] equilibriumGasMoles = calcEquilibriumGasMoles(pipe.getNode(i).getBulkSystem());
+
       // Calculate and apply mass transfer from this node
       for (int componentNumber = 0; componentNumber < numComponents; componentNumber++) {
         double transferToLiquid = pipe.getNode(i).getFluidBoundary().getInterphaseMolarFlux(componentNumber)
@@ -523,6 +532,16 @@ public class TwoPhaseFixedStaggeredGridSolver extends TwoPhasePipeFlowSolver
         // Guard against NaN/Infinity from transport coefficient calculations
         if (!Double.isFinite(transferToLiquid)) {
           transferToLiquid = 0.0;
+        }
+
+        if (equilibriumGasMoles != null) {
+          double excessInGas = pipe.getNode(i).getBulkSystem().getPhase(0).getComponent(componentNumber)
+              .getNumberOfMolesInPhase() - equilibriumGasMoles[componentNumber];
+          if (transferToLiquid > 0.0) {
+            transferToLiquid = Math.min(transferToLiquid, Math.max(0.0, excessInGas));
+          } else if (transferToLiquid < 0.0) {
+            transferToLiquid = Math.max(transferToLiquid, Math.min(0.0, excessInGas));
+          }
         }
 
         // Get transfer limits from configuration
@@ -602,6 +621,7 @@ public class TwoPhaseFixedStaggeredGridSolver extends TwoPhasePipeFlowSolver
         // Apply mass transfer: gas loses, liquid gains
         pipe.getNode(i).getBulkSystem().getPhases()[0].addMoles(componentNumber, -transferToLiquid);
         pipe.getNode(i).getBulkSystem().getPhases()[1].addMoles(componentNumber, transferToLiquid);
+        appliedMassTransferRate[i][componentNumber] = transferToLiquid;
 
         // Track cumulative transfer for diagnostics
         if (massTransferConfig.isEnableDiagnostics() && cumulativeMassTransfer != null) {
@@ -681,6 +701,68 @@ public class TwoPhaseFixedStaggeredGridSolver extends TwoPhasePipeFlowSolver
       pipe.getNode(lastNode).calcFluxes();
     } catch (Exception e) {
       logger.debug("Last node flow calc failed");
+    }
+  }
+
+  /**
+   * Calculate the moles of each component found in the gas phase when the node inventory is at phase equilibrium.
+   *
+   * <p>
+   * The two bulk phases of a non-equilibrium node are mixed and flashed at the node pressure and the mole-weighted
+   * mean of the phase temperatures. The result bounds the interphase transfer of a node: mass transfer moves the bulk
+   * phases towards equilibrium and cannot overshoot it.
+   * </p>
+   *
+   * @param nodeSystem bulk system of the node, with separate gas (phase 0) and liquid (phase 1) inventories
+   * @return gas-phase moles of each component at equilibrium, or null if the equilibrium could not be calculated
+   */
+  private double[] calcEquilibriumGasMoles(neqsim.thermo.system.SystemInterface nodeSystem) {
+    int numComponents = nodeSystem.getPhase(0).getNumberOfComponents();
+    double gasMoles = nodeSystem.getPhase(0).getNumberOfMolesInPhase();
+    double liquidMoles = nodeSystem.getPhase(1).getNumberOfMolesInPhase();
+    double totalMoles = gasMoles + liquidMoles;
+    if (!(totalMoles > 0.0) || !Double.isFinite(totalMoles)) {
+      return null;
+    }
+
+    double[] componentMoles = new double[numComponents];
+    double[] composition = new double[numComponents];
+    for (int comp = 0; comp < numComponents; comp++) {
+      componentMoles[comp] = Math.max(0.0, nodeSystem.getPhase(0).getComponent(comp).getNumberOfMolesInPhase())
+          + Math.max(0.0, nodeSystem.getPhase(1).getComponent(comp).getNumberOfMolesInPhase());
+      composition[comp] = componentMoles[comp] / totalMoles;
+    }
+
+    try {
+      neqsim.thermo.system.SystemInterface equilibrium = nodeSystem.clone();
+      equilibrium.setMolarComposition(composition);
+      equilibrium.setTemperature((gasMoles * nodeSystem.getPhase(0).getTemperature()
+          + liquidMoles * nodeSystem.getPhase(1).getTemperature()) / totalMoles);
+      new neqsim.thermodynamicoperations.ThermodynamicOperations(equilibrium).TPflash();
+
+      double[] gasMolesAtEquilibrium = new double[numComponents];
+      if (equilibrium.getNumberOfPhases() < 2) {
+        if (equilibrium.getPhase(0).getType() == neqsim.thermo.phase.PhaseType.GAS) {
+          System.arraycopy(componentMoles, 0, gasMolesAtEquilibrium, 0, numComponents);
+        }
+        return gasMolesAtEquilibrium;
+      }
+      if (!equilibrium.hasPhaseType(neqsim.thermo.phase.PhaseType.GAS)) {
+        // Two liquid phases: no equilibrium gas to bound against
+        return null;
+      }
+      neqsim.thermo.phase.PhaseInterface gas = equilibrium.getPhase(neqsim.thermo.phase.PhaseType.GAS);
+      for (int comp = 0; comp < numComponents; comp++) {
+        gasMolesAtEquilibrium[comp] = Math.min(componentMoles[comp],
+            totalMoles * gas.getBeta() * gas.getComponent(comp).getx());
+        if (!Double.isFinite(gasMolesAtEquilibrium[comp])) {
+          return null;
+        }
+      }
+      return gasMolesAtEquilibrium;
+    } catch (RuntimeException ex) {
+      logger.debug("Equilibrium flash for mass transfer limit failed: {}", ex.getMessage());
+      return null;
     }
   }
 
@@ -797,6 +879,14 @@ public class TwoPhaseFixedStaggeredGridSolver extends TwoPhasePipeFlowSolver
         }
       } else {
         // Two-phase flow - use phase-weighted friction
+        // A phase that has (almost) disappeared, for example gas fully dissolved in bubble flow, has a hydraulic
+        // diameter going to zero, so its laminar friction factor grows without bound and would dominate the
+        // pressure drop. Such a phase exerts no wall shear; the remaining phase wets the whole wall.
+        double minWallFraction = neqsim.fluidmechanics.flownode.twophasenode.TwoPhaseFlowNode.NUCLEATION_PHASE_FRACTION;
+        boolean[] wetsWall = new boolean[2];
+        for (int phaseNum = 0; phaseNum < 2; phaseNum++) {
+          wetsWall[phaseNum] = pipe.getNode(i - 1).getPhaseFraction(phaseNum) >= minWallFraction;
+        }
         for (int phaseNum = 0; phaseNum < 2; phaseNum++) {
           double rho = pipe.getNode(i - 1).getBulkSystem().getPhase(phaseNum).getPhysicalProperties().getDensity();
           double vel = pipe.getNode(i - 1).getVelocity(phaseNum);
@@ -804,9 +894,11 @@ public class TwoPhaseFixedStaggeredGridSolver extends TwoPhasePipeFlowSolver
           double alpha = pipe.getNode(i - 1).getPhaseFraction(phaseNum);
           rhoMix += alpha * rho;
 
-          if (Double.isFinite(circumference) && circumference > 1e-20 && Double.isFinite(diameter)
-              && diameter > 1e-20) {
-            double wallContactRatio = pipe.getNode(i - 1).getWallContactLength(phaseNum) / circumference;
+          if (wetsWall[phaseNum] && Double.isFinite(circumference) && circumference > 1e-20
+              && Double.isFinite(diameter) && diameter > 1e-20) {
+            double wallContactRatio = wetsWall[1 - phaseNum]
+                ? pipe.getNode(i - 1).getWallContactLength(phaseNum) / circumference
+                : 1.0;
             dpFricPa += wallContactRatio * f * rho * vel * vel / diameter / 2.0 * dx;
           }
         }
@@ -1310,8 +1402,6 @@ public class TwoPhaseFixedStaggeredGridSolver extends TwoPhasePipeFlowSolver
    * @param phaseNum a int
    */
   public void setEnergyMatrixTDMA(int phaseNum) {
-    double sign = (phaseNum == 0) ? 1.0 : -1.0;
-
     a[0] = 0;
     b[0] = 1.0;
     c[0] = 0;
@@ -1344,40 +1434,13 @@ public class TwoPhaseFixedStaggeredGridSolver extends TwoPhasePipeFlowSolver
           - pipe.getNode(i - 1).getBulkSystem().getPressure()) * 1e5
           / (pipe.getNode(i + 1).getGeometry().getNodeLength() + pipe.getNode(i - 1).getGeometry().getNodeLength());
       double jouleThomsonCoeff = pipe.getNode(i).getBulkSystem().getPhase(phaseNum).getJouleThomsonCoefficient();
-      // Joule-Thomson contribution to energy (J/kg): ρ * v * μ_JT * dP/dx * A * dx
+      // Joule-Thomson contribution to energy [W]: ṁ * Cp * μ_JT * ΔP, with μ_JT in K/bar and ΔP converted from Pa
       double jouleThomsonEnergy = pipe.getNode(i).getBulkSystem().getPhase(phaseNum).getDensity()
-          * pipe.getNode(i).getVelocity(phaseNum) * jouleThomsonCoeff * dPdx * pipe.getNode(i).getArea(phaseNum)
-          * nodeLength;
+          * pipe.getNode(i).getVelocity(phaseNum) * pipe.getNode(i).getArea(phaseNum)
+          * calcMassHeatCapacity(i, phaseNum) * jouleThomsonCoeff * dPdx / 1e5 * nodeLength;
 
-      // Calculate latent heat from phase change (evaporation/condensation)
-      // This is based on the interphase mass transfer rate and enthalpy of vaporization
-      double latentHeatEnergy = 0.0;
-      if (pipe.getNode(i).getFluidBoundary() != null) {
-        // Sum latent heat contribution from all components
-        for (int comp = 0; comp < pipe.getNode(i).getBulkSystem().getPhase(phaseNum).getNumberOfComponents(); comp++) {
-          double molarFlux = pipe.getNode(i).getFluidBoundary().getInterphaseMolarFlux(comp);
-          // Enthalpy difference between gas and liquid phase for this component
-          double gasMolesComp = pipe.getNode(i).getBulkSystem().getPhase(0).getComponent(comp)
-              .getNumberOfMolesInPhase();
-          double gasEnthalpy = (Math.abs(gasMolesComp) > 1e-30)
-              ? pipe.getNode(i).getBulkSystem().getPhase(0).getComponent(comp)
-                  .getEnthalpy(pipe.getNode(i).getBulkSystem().getPhase(0).getTemperature()) / gasMolesComp
-              : 0.0;
-          double liquidMolesComp = pipe.getNode(i).getBulkSystem().getPhase(1).getComponent(comp)
-              .getNumberOfMolesInPhase();
-          double liquidEnthalpy = (Math.abs(liquidMolesComp) > 1e-30)
-              ? pipe.getNode(i).getBulkSystem().getPhase(1).getComponent(comp)
-                  .getEnthalpy(pipe.getNode(i).getBulkSystem().getPhase(1).getTemperature()) / liquidMolesComp
-              : 0.0;
-          double enthalpyOfVaporization = gasEnthalpy - liquidEnthalpy;
-
-          // Latent heat = mass flux * enthalpy of vaporization * contact area * residence
-          // time
-          double contactLength = pipe.getNode(i).getInterphaseContactLength(phaseNum);
-          double residenceTime = nodeLength / Math.max(pipe.getNode(i).getVelocity(phaseNum), 1e-6);
-          latentHeatEnergy += sign * molarFlux * enthalpyOfVaporization * contactLength * nodeLength * residenceTime;
-        }
-      }
+      // Heat released or absorbed by interphase mass transfer (condensation/dissolution, evaporation) [W]
+      double latentHeatEnergy = calcLatentHeatSource(i, phaseNum);
 
       // Wall heat transfer: Q = U * A * (T_wall - T_fluid)
       // Using proper heat transfer coefficient and surrounding temperature
@@ -1386,9 +1449,10 @@ public class TwoPhaseFixedStaggeredGridSolver extends TwoPhasePipeFlowSolver
           * wallHeatTransferCoeff * (surroundingTemp - phaseTemp) / diameter * nodeLength;
 
       // Interphase heat transfer
-      double interphaseHeatFlux = sign * pipe.getNode(i).getFluidBoundary().getInterphaseHeatFlux(phaseNum) * nodeLength
-          * pipe.getNode(i).getInterphaseContactLength(phaseNum)
-          * (nodeLength / Math.max(pipe.getNode(i).getVelocity(phaseNum), 1e-6));
+      // The boundary gives the heat flux into each phase from the interface [W/m2], so it enters both phase balances
+      // with the same sign. Flux times interfacial area [m2] is a heat rate [W], as the steady-state balance needs.
+      double interphaseHeatFlux = pipe.getNode(i).getFluidBoundary().getInterphaseHeatFlux(phaseNum) * nodeLength
+          * pipe.getNode(i).getInterphaseContactLength(phaseNum);
 
       // Potential energy change (elevation work)
       double potentialEnergy = -pipe.getNode(i).getArea(phaseNum) * gravity
@@ -1442,33 +1506,11 @@ public class TwoPhaseFixedStaggeredGridSolver extends TwoPhasePipeFlowSolver
         - pipe.getNode(i - 1).getBulkSystem().getPressure()) * 1e5 / pipe.getNode(i - 1).getGeometry().getNodeLength();
     double jouleThomsonCoeffLast = pipe.getNode(i).getBulkSystem().getPhase(phaseNum).getJouleThomsonCoefficient();
     double jouleThomsonEnergyLast = pipe.getNode(i).getBulkSystem().getPhase(phaseNum).getDensity()
-        * pipe.getNode(i).getVelocity(phaseNum) * jouleThomsonCoeffLast * dPdxLast * pipe.getNode(i).getArea(phaseNum)
-        * nodeLengthLast;
+        * pipe.getNode(i).getVelocity(phaseNum) * pipe.getNode(i).getArea(phaseNum) * calcMassHeatCapacity(i, phaseNum)
+        * jouleThomsonCoeffLast * dPdxLast / 1e5 * nodeLengthLast;
 
-    // Calculate latent heat from phase change for last node
-    double latentHeatEnergyLast = 0.0;
-    if (pipe.getNode(i).getFluidBoundary() != null) {
-      for (int comp = 0; comp < pipe.getNode(i).getBulkSystem().getPhase(phaseNum).getNumberOfComponents(); comp++) {
-        double molarFluxLast = pipe.getNode(i).getFluidBoundary().getInterphaseMolarFlux(comp);
-        double gasMolesCompLast = pipe.getNode(i).getBulkSystem().getPhase(0).getComponent(comp)
-            .getNumberOfMolesInPhase();
-        double gasEnthalpyLast = (Math.abs(gasMolesCompLast) > 1e-30)
-            ? pipe.getNode(i).getBulkSystem().getPhase(0).getComponent(comp)
-                .getEnthalpy(pipe.getNode(i).getBulkSystem().getPhase(0).getTemperature()) / gasMolesCompLast
-            : 0.0;
-        double liquidMolesCompLast = pipe.getNode(i).getBulkSystem().getPhase(1).getComponent(comp)
-            .getNumberOfMolesInPhase();
-        double liquidEnthalpyLast = (Math.abs(liquidMolesCompLast) > 1e-30)
-            ? pipe.getNode(i).getBulkSystem().getPhase(1).getComponent(comp)
-                .getEnthalpy(pipe.getNode(i).getBulkSystem().getPhase(1).getTemperature()) / liquidMolesCompLast
-            : 0.0;
-        double enthalpyOfVaporizationLast = gasEnthalpyLast - liquidEnthalpyLast;
-        double contactLengthLast = pipe.getNode(i).getInterphaseContactLength(phaseNum);
-        double residenceTimeLast = nodeLengthLast / Math.max(pipe.getNode(i).getVelocity(phaseNum), 1e-6);
-        latentHeatEnergyLast += sign * molarFluxLast * enthalpyOfVaporizationLast * contactLengthLast * nodeLengthLast
-            * residenceTimeLast;
-      }
-    }
+    // Heat released or absorbed by interphase mass transfer for last node [W]
+    double latentHeatEnergyLast = calcLatentHeatSource(i, phaseNum);
 
     // Wall heat transfer with proper coefficient for last node
     double wallHeatFluxLast = pipe.getNode(i).getWallContactLength(phaseNum)
@@ -1476,9 +1518,8 @@ public class TwoPhaseFixedStaggeredGridSolver extends TwoPhasePipeFlowSolver
         * wallHeatTransferCoeffLast * (surroundingTempLast - phaseTempLast) / diameterLast * nodeLengthLast;
 
     // Interphase heat transfer for last node
-    double interphaseHeatFluxLast = sign * pipe.getNode(i).getFluidBoundary().getInterphaseHeatFlux(phaseNum)
-        * nodeLengthLast * pipe.getNode(i).getInterphaseContactLength(phaseNum)
-        * (nodeLengthLast / Math.max(pipe.getNode(i).getVelocity(phaseNum), 1e-6));
+    double interphaseHeatFluxLast = pipe.getNode(i).getFluidBoundary().getInterphaseHeatFlux(phaseNum)
+        * nodeLengthLast * pipe.getNode(i).getInterphaseContactLength(phaseNum);
 
     // Potential energy change for last node
     double potentialEnergyLast = -pipe.getNode(i).getArea(phaseNum) * gravity
@@ -1508,6 +1549,67 @@ public class TwoPhaseFixedStaggeredGridSolver extends TwoPhasePipeFlowSolver
     r[i] = SU + oldEnergy[phaseNum][i] * oldInternalEnergy[phaseNum][i];
     a[i] = -a[i];
     c[i] = -c[i];
+  }
+
+  /**
+   * Calculate the mass based heat capacity of a phase in a node.
+   *
+   * @param node node index
+   * @param phaseNum phase index (0 = gas, 1 = liquid)
+   * @return heat capacity in J/(kg K), or 0 if the phase holds no material
+   */
+  private double calcMassHeatCapacity(int node, int phaseNum) {
+    neqsim.thermo.phase.PhaseInterface phase = pipe.getNode(node).getBulkSystem().getPhase(phaseNum);
+    double cpMass = phase.getCp() / phase.getNumberOfMolesInPhase() / phase.getMolarMass();
+    return Double.isFinite(cpMass) ? cpMass : 0.0;
+  }
+
+  /**
+   * Calculate the energy source of a phase from interphase mass transfer in a node.
+   *
+   * <p>
+   * A component crossing the interface carries the difference between its partial molar enthalpies in the gas and in
+   * the liquid. That heat is released in the liquid on condensation or dissolution and taken from the liquid on
+   * evaporation. The gas leaves or receives the component at its own gas-phase enthalpy, which does not change the
+   * specific enthalpy of the gas.
+   * </p>
+   *
+   * <p>
+   * The transfer rates are the ones applied to the composition profile in {@link #initProfiles()}, so the energy and
+   * mass balances describe the same amount of transferred material.
+   * </p>
+   *
+   * @param node node index
+   * @param phaseNum phase index (0 = gas, 1 = liquid)
+   * @return energy source in W, positive when the phase is heated
+   */
+  private double calcLatentHeatSource(int node, int phaseNum) {
+    if (phaseNum != 1 || pipe.getNode(node).getFluidBoundary() == null) {
+      return 0.0;
+    }
+    neqsim.thermo.system.SystemInterface nodeSystem = pipe.getNode(node).getBulkSystem();
+    double latentHeat = 0.0;
+    for (int comp = 0; comp < nodeSystem.getPhase(1).getNumberOfComponents(); comp++) {
+      double transferToLiquid;
+      if (appliedMassTransferRate != null && node < appliedMassTransferRate.length) {
+        transferToLiquid = appliedMassTransferRate[node][comp];
+      } else {
+        transferToLiquid = pipe.getNode(node).getFluidBoundary().getInterphaseMolarFlux(comp)
+            * pipe.getNode(node).getInterphaseContactArea();
+      }
+      if (transferToLiquid == 0.0 || !Double.isFinite(transferToLiquid)) {
+        continue;
+      }
+      double gasEnthalpy = nodeSystem.getPhase(0).getComponent(comp).getHID(nodeSystem.getPhase(0).getTemperature())
+          + nodeSystem.getPhase(0).getComponent(comp).getHresTP(nodeSystem.getPhase(0).getTemperature());
+      double liquidEnthalpy = nodeSystem.getPhase(1).getComponent(comp).getHID(nodeSystem.getPhase(1).getTemperature())
+          + nodeSystem.getPhase(1).getComponent(comp).getHresTP(nodeSystem.getPhase(1).getTemperature());
+      double heat = transferToLiquid * (gasEnthalpy - liquidEnthalpy);
+      if (Double.isFinite(heat)) {
+        latentHeat += heat;
+      }
+    }
+    return latentHeat;
   }
 
   /**

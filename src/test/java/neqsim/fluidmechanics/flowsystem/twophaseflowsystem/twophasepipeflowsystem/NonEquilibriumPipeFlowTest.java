@@ -1112,6 +1112,103 @@ public class NonEquilibriumPipeFlowTest {
   }
 
   /**
+   * Builds and solves the methane/n-decane bubble-flow absorption case at a given inlet temperature.
+   *
+   * @param inletTemperature inlet temperature of both phases in K
+   * @return the solved pipe flow system
+   */
+  private TwoPhasePipeFlowSystem solveMethaneNDecaneBubbleFlow(double inletTemperature) {
+    SystemInterface system = new SystemSrkEos(inletTemperature, 120.0);
+    system.addComponent("methane", 5.0, "kg/hr", 0);
+    system.addComponent("nC10", 1200.0, "kg/hr", 1);
+    system.createDatabase(true);
+    system.setMixingRule(2);
+    system.initProperties();
+
+    TwoPhasePipeFlowSystem bubblePipe = new TwoPhasePipeFlowSystem();
+    bubblePipe.setInletThermoSystem(system);
+    bubblePipe.setInitialFlowPattern("bubble");
+    bubblePipe.setNumberOfLegs(3);
+    bubblePipe.setNumberOfNodesInLeg(10);
+
+    bubblePipe.setLegHeights(new double[] {0, 0, 0, 0});
+    bubblePipe.setLegPositions(new double[] {0.0, 1000.0, 2000.0, 3000.0});
+    bubblePipe.setLegOuterTemperatures(new double[] {305.0, 305.0, 305.0, 305.0});
+    bubblePipe.setLegOuterHeatTransferCoefficients(new double[] {5.0, 5.0, 5.0, 5.0});
+    bubblePipe.setLegWallHeatTransferCoefficients(new double[] {20.0, 20.0, 20.0, 20.0});
+
+    GeometryDefinitionInterface[] pipeGeometry = new PipeData[4];
+    for (int i = 0; i < pipeGeometry.length; i++) {
+      pipeGeometry[i] = new PipeData(0.05);
+    }
+    bubblePipe.setEquipmentGeometry(pipeGeometry);
+
+    bubblePipe.createSystem();
+    bubblePipe.init();
+    bubblePipe.enableNonEquilibriumMassTransfer();
+    bubblePipe.solveSteadyState(2);
+    return bubblePipe;
+  }
+
+  /**
+   * Regression test for the bubble-flow solver reporting more liquid at the outlet than enters the pipe, with an outlet
+   * flow that jumped by orders of magnitude for a 0.01 K change of inlet temperature.
+   */
+  @Test
+  void testBubbleFlowOutletFlowIsConservedAndInsensitiveToInletTemperature() {
+    double[] inletTemperatures = {304.99, 305.0, 305.01};
+    double[] outletLiquidFlow = new double[inletTemperatures.length];
+
+    for (int t = 0; t < inletTemperatures.length; t++) {
+      TwoPhasePipeFlowSystem bubblePipe = solveMethaneNDecaneBubbleFlow(inletTemperatures[t]);
+      SystemInterface inlet = bubblePipe.getNode(0).getBulkSystem();
+
+      for (int node = 0; node < bubblePipe.getTotalNumberOfNodes(); node++) {
+        SystemInterface nodeSystem = bubblePipe.getNode(node).getBulkSystem();
+        String where = " at node " + node + " for inlet temperature " + inletTemperatures[t] + " K";
+
+        assertEquals(inlet.getPhase(0).getNumberOfMolesInPhase() + inlet.getPhase(1).getNumberOfMolesInPhase(),
+            nodeSystem.getPhase(0).getNumberOfMolesInPhase() + nodeSystem.getPhase(1).getNumberOfMolesInPhase(),
+            0.05 * (inlet.getPhase(0).getNumberOfMolesInPhase() + inlet.getPhase(1).getNumberOfMolesInPhase()),
+            "Total molar flow should be conserved" + where);
+
+        // n-decane is far below its boiling point: it must stay in the liquid
+        assertTrue(
+            nodeSystem.getPhase(0).getComponent("nC10").getNumberOfMolesInPhase() < 1.0e-3
+                * nodeSystem.getPhase(1).getComponent("nC10").getNumberOfMolesInPhase(),
+            "n-decane should not be carried in the gas phase" + where);
+        assertTrue(nodeSystem.getPressure() > 115.0 && nodeSystem.getPressure() <= 120.0,
+            "Pressure should stay close to the inlet pressure" + where + ", P=" + nodeSystem.getPressure());
+        assertEquals(305.0, nodeSystem.getPhase(1).getTemperature(), 5.0,
+            "Liquid temperature should stay close to inlet and wall temperature" + where);
+      }
+
+      SystemInterface outlet = bubblePipe.getNode(bubblePipe.getTotalNumberOfNodes() - 1).getBulkSystem();
+      outletLiquidFlow[t] = outlet.getPhase(1).getNumberOfMolesInPhase();
+
+      for (int comp = 0; comp < 2; comp++) {
+        double inletMoles = inlet.getPhase(0).getComponent(comp).getNumberOfMolesInPhase()
+            + inlet.getPhase(1).getComponent(comp).getNumberOfMolesInPhase();
+        double outletMoles = outlet.getPhase(0).getComponent(comp).getNumberOfMolesInPhase()
+            + outlet.getPhase(1).getComponent(comp).getNumberOfMolesInPhase();
+        assertEquals(inletMoles, outletMoles, 0.05 * inletMoles,
+            "Outlet flow of " + inlet.getPhase(0).getComponent(comp).getComponentName()
+                + " should equal the inlet flow for inlet temperature " + inletTemperatures[t] + " K");
+      }
+
+      // The mixture is single phase liquid at equilibrium, so all methane ends up dissolved
+      assertTrue(
+          outlet.getPhase(0).getNumberOfMolesInPhase() < 1.0e-3 * inlet.getPhase(0).getNumberOfMolesInPhase(),
+          "Gas should be dissolved at the outlet for inlet temperature " + inletTemperatures[t] + " K");
+    }
+
+    for (int t = 1; t < inletTemperatures.length; t++) {
+      assertEquals(outletLiquidFlow[0], outletLiquidFlow[t], 1.0e-3 * outletLiquidFlow[0],
+          "A 0.01 K change of inlet temperature should not change the outlet liquid flow noticeably");
+    }
+  }
+
+  /**
    * Tests complete evaporation of a light hydrocarbon liquid into gas in a 1 km pipeline.
    *
    * <p>

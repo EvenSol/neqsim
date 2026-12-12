@@ -537,6 +537,8 @@ safeguarded Newton steps. A rejected refinement restores the ordinary split
 and reports failure. Treat an `IllegalStateException` as an unconfirmed result.
 The check does not establish global stability or support more than two phases,
 chemical reactions, ions, solids, hydrates or wax.
+Direct calls to `TPflash.refineToFugacityTolerance(double)` enforce the same
+exact-model and phase-option restrictions, including for single-phase results.
 
 **Solver reuse.** `TPflash` caches this solver. Later Newton steps call
 `setSystem`, which refreshes the feed composition but keeps the unknowns

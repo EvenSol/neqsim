@@ -73,15 +73,55 @@ class TPflashTraceComponentTest {
   }
 
   /**
+   * Checks the residual after the wrapper restores a small flow and at a larger process flow.
+   */
+  @Test
+  void preservesFlowWhenCheckingResidual() {
+    for (double totalMoles : new double[] {1e-8, 2500.0}) {
+      SystemInterface fluid = feed(1e-10);
+      fluid.setTotalNumberOfMoles(totalMoles);
+      new ThermodynamicOperations(fluid).TPflash(1e-12);
+      assertEquals(totalMoles, fluid.getTotalNumberOfMoles(), totalMoles * 1e-12);
+      checkSplit(fluid, 1e-12);
+    }
+  }
+
+  /**
    * An unattainable tolerance must fail explicitly and leave the ordinary solution available.
    */
   @Test
   void restoresOrdinarySplitWhenRefinementFails() {
-    SystemInterface fluid = feed(1e-10);
-    double expected = flashAndCheck(feed(1e-10));
-    ThermodynamicOperations operations = new ThermodynamicOperations(fluid);
-    assertThrows(IllegalStateException.class, () -> operations.TPflash(1e-30));
-    assertEquals(expected, checkSplit(fluid, 1e-8), 1e-12);
+    for (double totalMoles : new double[] {1e-8, 1.0, 2500.0}) {
+      SystemInterface fluid = feed(1e-10);
+      fluid.setTotalNumberOfMoles(totalMoles);
+      SystemInterface ordinary = fluid.clone();
+      double expected = flashAndCheck(ordinary);
+      ThermodynamicOperations operations = new ThermodynamicOperations(fluid);
+      assertThrows(IllegalStateException.class, () -> operations.TPflash(1e-30));
+      assertEquals(expected, checkSplit(fluid, 1e-8), 1e-12);
+      assertRestoredState(ordinary, fluid);
+    }
+  }
+
+  /**
+   * Direct refinement must enforce the same model and solid-check restrictions as the facade.
+   */
+  @Test
+  void rejectsUnsupportedDirectRefinement() {
+    SystemInterface[] fluids = {new neqsim.thermo.system.SystemSrkCPAstatoil(320.0, 1.0), new SystemSrkEos(320.0, 1.0)};
+    for (SystemInterface fluid : fluids) {
+      fluid.addComponent("methane", 1.0);
+      fluid.setMixingRule("classic");
+      ThermodynamicOperations operations = new ThermodynamicOperations(fluid);
+      operations.TPflash();
+      assertEquals(1, fluid.getNumberOfPhases());
+      if (fluid.getClass() == SystemSrkEos.class) {
+        fluid.setSolidPhaseCheck(true);
+      }
+      assertThrows(IllegalArgumentException.class, () -> operations.TPflash(1e-12));
+      TPflash direct = new TPflash(fluid, false);
+      assertThrows(IllegalArgumentException.class, () -> direct.refineToFugacityTolerance(1e-12));
+    }
   }
 
   /**
@@ -95,6 +135,7 @@ class TPflashTraceComponentTest {
     ThermodynamicOperations operations = new ThermodynamicOperations(fluid);
     for (double invalid : new double[] {0.0, -1.0, Double.NaN, Double.POSITIVE_INFINITY}) {
       assertThrows(IllegalArgumentException.class, () -> operations.TPflash(invalid));
+      assertThrows(IllegalArgumentException.class, () -> new TPflash(fluid).refineToFugacityTolerance(invalid));
     }
     operations.TPflash(1e-10);
     assertEquals(1, fluid.getNumberOfPhases());
@@ -143,6 +184,30 @@ class TPflashTraceComponentTest {
   private double flashAndCheck(SystemInterface fluid) {
     new ThermodynamicOperations(fluid).TPflash();
     return checkSplit(fluid, 1e-8);
+  }
+
+  /**
+   * Verifies that rejected refinement restores phase identities, compositions, amounts and K values.
+   *
+   * @param expected ordinary flash result
+   * @param actual state after rejected refinement
+   */
+  private void assertRestoredState(SystemInterface expected, SystemInterface actual) {
+    assertEquals(expected.getTotalNumberOfMoles(), actual.getTotalNumberOfMoles(),
+        expected.getTotalNumberOfMoles() * 1e-12);
+    assertEquals(expected.getNumberOfPhases(), actual.getNumberOfPhases());
+    for (int phase = 0; phase < expected.getNumberOfPhases(); phase++) {
+      assertEquals(expected.getPhase(phase).getType(), actual.getPhase(phase).getType());
+      assertEquals(expected.getBeta(phase), actual.getBeta(phase), 1e-12);
+      for (int component = 0; component < expected.getNumberOfComponents(); component++) {
+        double fraction = expected.getPhase(phase).getComponent(component).getx();
+        double amount = expected.getPhase(phase).getComponent(component).getNumberOfMolesInPhase();
+        double kValue = expected.getPhase(phase).getComponent(component).getK();
+        assertEquals(fraction, actual.getPhase(phase).getComponent(component).getx(), fraction * 1e-12);
+        assertEquals(amount, actual.getPhase(phase).getComponent(component).getNumberOfMolesInPhase(), amount * 1e-12);
+        assertEquals(kValue, actual.getPhase(phase).getComponent(component).getK(), kValue * 1e-12);
+      }
+    }
   }
 
   /**

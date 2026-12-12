@@ -3336,8 +3336,9 @@ public class TPflash extends Flash {
   }
 
   /**
-   * Checks an equal-pressure neutral cubic flash and refines its two-phase split only when necessary. A rejected
-   * refinement restores the ordinary flash result.
+   * Checks an equal-pressure neutral SRK or PR flash and refines its two-phase split only when necessary. A rejected
+   * refinement restores the ordinary flash result. The supported models and phase options match
+   * {@link ThermodynamicOperations#TPflash(double)} even when this method is called directly.
    *
    * @param tolerance maximum absolute interphase log-fugacity difference
    * @throws IllegalArgumentException for invalid tolerances or unsupported systems
@@ -3347,9 +3348,11 @@ public class TPflash extends Flash {
     if (!(tolerance > 0.0) || !Double.isFinite(tolerance)) {
       throw new IllegalArgumentException("Fugacity tolerance must be finite and positive");
     }
-    if (system.isChemicalSystem() || system.hasIons() || solidCheck || system.isMultiphaseWaxCheck()
-        || system.getHydrateCheck() || getDirectGammaPhiModel() != null || getHybridEosGeFlashModel() != null) {
-      throw new IllegalArgumentException("Fugacity refinement requires a neutral fluid EOS without solids");
+    if ((system.getClass() != neqsim.thermo.system.SystemSrkEos.class
+        && system.getClass() != neqsim.thermo.system.SystemPrEos.class) || system.isChemicalSystem() || system.hasIons()
+        || solidCheck || system.doSolidPhaseCheck() || system.isMultiphaseWaxCheck() || system.getHydrateCheck()
+        || getDirectGammaPhiModel() != null || getHybridEosGeFlashModel() != null) {
+      throw new IllegalArgumentException("Fugacity refinement requires a neutral SRK or PR fluid without solids");
     }
     if (system.getNumberOfPhases() == 1) {
       return;

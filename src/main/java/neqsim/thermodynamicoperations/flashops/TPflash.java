@@ -3336,8 +3336,8 @@ public class TPflash extends Flash {
   }
 
   /**
-   * Checks an equal-pressure neutral cubic flash and refines its two-phase split only when necessary.
-   * A rejected refinement restores the ordinary flash result.
+   * Checks an equal-pressure neutral cubic flash and refines its two-phase split only when necessary. A rejected
+   * refinement restores the ordinary flash result.
    *
    * @param tolerance maximum absolute interphase log-fugacity difference
    * @throws IllegalArgumentException for invalid tolerances or unsupported systems

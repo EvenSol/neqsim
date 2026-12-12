@@ -196,8 +196,8 @@ public class ThermodynamicOperations implements java.io.Serializable, Cloneable 
   }
 
   /**
-   * Runs a synchronous neutral SRK or PR flash with a checked two-phase fugacity tolerance.
-   * Single-phase results require no interphase check. A failed refinement restores the ordinary split.
+   * Runs a synchronous neutral SRK or PR flash with a checked two-phase fugacity tolerance. Single-phase results
+   * require no interphase check. A failed refinement restores the ordinary split.
    *
    * @param tolerance positive finite bound on the maximum absolute log-fugacity ratio
    * @throws IllegalArgumentException for invalid tolerances or unsupported systems

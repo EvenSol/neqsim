@@ -516,10 +516,12 @@ $$J_{ij} = \frac{\partial f_i}{\partial u_j} = \frac{1}{\beta}\left(\frac{\delta
 
 See [SysNewtonRhapsonTPflash.java](https://github.com/equinor/neqsim/blob/master/src/main/java/neqsim/thermodynamicoperations/flashops/SysNewtonRhapsonTPflash.java) for the full implementation.
 
-**Trace components.** The solver adds `1e-8 * max(1, abs(Jii))` to each
+**Trace components.** For neutral `SystemSrkEos` and `SystemPrEos` feeds with a
+positive mole fraction at or below 1e-6, the solver adds `1e-8 * max(1, abs(Jii))` to each
 diagonal entry independently. This keeps the inverse amount of a trace
 component from damping the bulk updates. Trial amounts must leave more than
 `1e-15 * z_i` of component i in each phase in units of total feed.
+Other feeds retain mean-diagonal damping and the absolute trial margin.
 
 **Checking the returned split.** For a synchronous, neutral `SystemSrkEos`
 or `SystemPrEos` fluid, use `new ThermodynamicOperations(fluid).TPflash(1e-12);`

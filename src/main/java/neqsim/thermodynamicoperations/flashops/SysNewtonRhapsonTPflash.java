@@ -229,7 +229,9 @@ public class SysNewtonRhapsonTPflash implements java.io.Serializable {
   private boolean isFeasible(double[] uTrial) {
     double betaTrial = 0.0;
     for (int i = 0; i < numberOfComponents; i++) {
-      if (uTrial[i] < 1e-15 || uTrial[i] > z[i] - 1e-15) {
+      // A fixed absolute margin can exclude every feasible split of a trace component.
+      double margin = 1e-15 * z[i];
+      if (!(uTrial[i] > margin && uTrial[i] < z[i] - margin)) {
         return false;
       }
       betaTrial += uTrial[i];
@@ -341,14 +343,11 @@ public class SysNewtonRhapsonTPflash implements java.io.Serializable {
     double currentResidual = useResidualFallback ? CommonOps_DDRM.elementMaxAbs(fvecVector) : 0.0;
     setJac();
 
-    // Levenberg-Marquardt regularization for stability
-    double jacTrace = 0.0;
+    // Scale damping by each component's own curvature. The diagonal contains inverse phase amounts,
+    // so a single trace species can dominate the mean and stall the bulk-component updates.
     for (int i = 0; i < neq; i++) {
-      jacTrace += Math.abs(jacMatrix.get(i, i));
-    }
-    double lambda = 1e-8 * jacTrace / neq;
-    for (int i = 0; i < neq; i++) {
-      jacMatrix.set(i, i, jacMatrix.get(i, i) + lambda);
+      double diagonal = jacMatrix.get(i, i);
+      jacMatrix.set(i, i, diagonal + 1e-8 * Math.max(1.0, Math.abs(diagonal)));
     }
 
     // Solve J * dx = fvec using EJML (pre-allocated work buffer)

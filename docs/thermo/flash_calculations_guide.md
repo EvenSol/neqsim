@@ -684,9 +684,13 @@ vessel. Repeated TV flashes therefore do not accumulate trace-phase inventory lo
 
 **Method signatures:**
 ```java
-void TVflash(double Vspec)                    // V in cm³
-void TVflash(double Vspec, String unit)       // Supported: m3
+void TVflash(double Vspec)                    // V in NeqSim internal units (1e-5 m³)
+void TVflash(double Vspec, String unit)       // Supported: m3, m3/mol, L, cm3
 ```
+
+The unit-bearing overload accepts absolute volumes in `m3`, `L`, and `cm3`, or a molar volume in
+`m3/mol`; molar volume is multiplied by the system's total mole amount. Unsupported units throw
+`IllegalArgumentException`. The one-argument overload retains the internal `1e-5 m3` volume coordinate.
 
 **Example - Fixed volume vessel:**
 ```java
@@ -830,9 +834,13 @@ Given pressure and volume, find temperature and phase split. Uses the Q-function
 
 **Method signatures:**
 ```java
-void PVflash(double Vspec)                    // V in m³
-void PVflash(double Vspec, String unit)       // Supported: m3
+void PVflash(double Vspec)                    // V in NeqSim internal units (1e-5 m³)
+void PVflash(double Vspec, String unit)       // Supported: m3, m3/mol, L, cm3
 ```
+
+The unit-bearing overload accepts absolute volumes in `m3`, `L`, and `cm3`, or a molar volume in
+`m3/mol`; molar volume is multiplied by the system's total mole amount. Unsupported units throw
+`IllegalArgumentException`. The one-argument overload retains the internal `1e-5 m3` volume coordinate.
 
 **Example:**
 ```java
@@ -850,7 +858,7 @@ double V_target = fluid.getVolume("m3");
 fluid.setPressure(100.0, "bara");
 
 // Find temperature that gives same volume at new pressure
-ops.PVflash(V_target);
+ops.PVflash(V_target, "m3");
 System.out.println("Temperature for same V at new P: " + fluid.getTemperature("C") + " °C");
 ```
 

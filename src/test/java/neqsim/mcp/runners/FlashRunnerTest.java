@@ -126,6 +126,38 @@ class FlashRunnerTest {
     assertTrue(hasViscosity, "Expected transport properties in phase data");
   }
 
+  /**
+   * Checks that the MCP default molar-volume specification reaches the expected TV pressure.
+   */
+  @Test
+  void testTVFlashDefaultMolarVolumeUnit() {
+    String json = "{\"flashType\":\"TV\",\"temperature\":{\"value\":15.0,\"unit\":\"C\"},"
+        + "\"pressure\":{\"value\":30.0,\"unit\":\"bara\"},"
+        + "\"components\":{\"methane\":0.88,\"ethane\":0.06,\"propane\":0.025,\"n-butane\":0.007,"
+        + "\"i-butane\":0.005,\"n-pentane\":0.002,\"nitrogen\":0.01,\"CO2\":0.011}," + "\"volume\":0.00028366408527}";
+
+    JsonObject result = JsonParser.parseString(FlashRunner.run(json)).getAsJsonObject();
+
+    assertEquals("success", result.get("status").getAsString());
+    JsonObject conditions = result.getAsJsonObject("fluid").getAsJsonObject("conditions").getAsJsonObject("overall");
+    double pressureBara = conditions.getAsJsonObject("pressure").get("value").getAsDouble();
+    assertEquals(70.0, pressureBara, 0.1);
+  }
+
+  /**
+   * Checks that the MCP runner does not report a pressure-limit TV stall as a successful flash.
+   */
+  @Test
+  void testTVFlashPressureLimitStallIsAnError() {
+    String json = "{\"flashType\":\"TV\",\"temperature\":{\"value\":15.0,\"unit\":\"C\"},"
+        + "\"pressure\":{\"value\":30.0,\"unit\":\"bara\"},\"components\":{\"methane\":1.0}," + "\"volume\":1.0e-7}";
+
+    JsonObject result = JsonParser.parseString(FlashRunner.run(json)).getAsJsonObject();
+
+    assertEquals("error", result.get("status").getAsString());
+    assertEquals("FLASH_ERROR", result.getAsJsonArray("errors").get(0).getAsJsonObject().get("code").getAsString());
+  }
+
   @Test
   void testTPFlash_compatibilityDensityUsesKgPerCubicMeter() {
     String json = "{" + "\"model\": \"SRK\"," + "\"temperature\": {\"value\": 25.0, \"unit\": \"C\"},"

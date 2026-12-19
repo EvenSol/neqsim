@@ -28,8 +28,10 @@ public class TVflash extends Flash {
   /** Logger object for class. */
   private static final Logger logger = LogManager.getLogger(TVflash.class);
 
-  /** Specified volume in cm³. */
+  /** Specified volume in NeqSim internal units (1e-5 m3). */
   private double Vspec = 0;
+  /** Whether the last pressure solve met the volume residual tolerance. */
+  private boolean converged;
   /** TPflash operation used for phase equilibrium. */
   private Flash tpFlash;
   /** Maximum number of iterations. */
@@ -41,7 +43,7 @@ public class TVflash extends Flash {
    * Constructor for TVflash.
    *
    * @param system a {@link neqsim.thermo.system.SystemInterface} object
-   * @param Vspec specified volume in cm³
+   * @param Vspec specified volume in NeqSim internal units (1e-5 m3)
    */
   public TVflash(SystemInterface system, double Vspec) {
     this.system = system;
@@ -137,6 +139,8 @@ public class TVflash extends Flash {
    * @return converged pressure in bar
    */
   public double solveQ() {
+    converged = false;
+
     // --- Fast path: estimate P directly from EOS using TV specification ---
     double tvEstimate = estimatePressureFromTV();
     if (tvEstimate > 0) {
@@ -152,6 +156,7 @@ public class TVflash extends Flash {
 
     // Absolute upper pressure limit for safety
     double maxPressure = Math.min(5000.0, Math.max(1000.0, initialPressure * 10.0));
+    boolean pressureLimitReached = false;
 
     do {
       iterations++;
@@ -177,12 +182,16 @@ public class TVflash extends Flash {
       tpFlash.run();
       errorOld = error;
       error = Math.abs(calcdQdV());
+      if (nyPres >= maxPressure && error > TOLERANCE) {
+        pressureLimitReached = true;
+        break;
+      }
 
     } while ((error > TOLERANCE && iterations < MAX_ITERATIONS && error < errorOld) || iterations < 3);
 
     // If the fast loop terminated with significant error (e.g. near phase boundary),
     // continue iterating with a stall counter to allow the solver to find a better solution
-    if (error > Vspec * 0.01 && iterations < MAX_ITERATIONS) {
+    if (error > Vspec * 0.01 && iterations < MAX_ITERATIONS && !pressureLimitReached) {
       double bestError = error;
       double bestPressure = nyPres;
       int stallCount = 0;
@@ -207,6 +216,10 @@ public class TVflash extends Flash {
         system.setPressure(nyPres);
         tpFlash.run();
         error = Math.abs(calcdQdV());
+        if (nyPres >= maxPressure && error > TOLERANCE) {
+          pressureLimitReached = true;
+          break;
+        }
 
         if (error < bestError) {
           bestError = error;
@@ -224,12 +237,25 @@ public class TVflash extends Flash {
       }
     }
 
-    if (iterations >= MAX_ITERATIONS && error > TOLERANCE) {
-      logger.warn("TVflash did not converge after {} iterations. Final error: {}, P: {} bar, V: {} cm³", iterations,
-          error, nyPres, system.getVolume());
+    error = Math.abs(calcdQdV());
+    converged = error <= TOLERANCE;
+    if (!converged) {
+      logger.warn(
+          "TVflash did not converge after {} iterations. Final error: {}, P: {} bar, V: {} internal units, "
+              + "pressure limit reached: {}",
+          iterations, error, system.getPressure(), system.getVolume(), pressureLimitReached);
     }
 
-    return nyPres;
+    return system.getPressure();
+  }
+
+  /**
+   * Reports whether the last TV flash met the volume residual tolerance.
+   *
+   * @return true if the last flash converged
+   */
+  public boolean isConverged() {
+    return converged;
   }
 
   /**

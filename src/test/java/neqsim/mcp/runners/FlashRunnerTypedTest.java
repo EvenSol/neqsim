@@ -46,6 +46,38 @@ class FlashRunnerTypedTest {
     assertTrue(result.getData().getPhases().size() >= 2);
   }
 
+  /**
+   * Checks that the typed MCP runner applies molar volume units to the total mole amount.
+   */
+  @Test
+  void testRunTyped_tvFlashMolarVolume() {
+    FlashRequest request = new FlashRequest().setModel("SRK").setTemperature(new ValueWithUnit(15.0, "C"))
+        .setPressure(new ValueWithUnit(30.0, "bara")).setFlashType("TV").addComponent("methane", 0.88)
+        .addComponent("ethane", 0.06).addComponent("propane", 0.025).addComponent("n-butane", 0.007)
+        .addComponent("i-butane", 0.005).addComponent("n-pentane", 0.002).addComponent("nitrogen", 0.01)
+        .addComponent("CO2", 0.011).setVolume(new ValueWithUnit(0.00028366408527, "m3/mol"));
+
+    ApiEnvelope<FlashResult> result = FlashRunner.runTyped(request);
+
+    assertTrue(result.isSuccess());
+    assertEquals("TV", result.getData().getFlashType());
+  }
+
+  /**
+   * Checks that the typed MCP runner rejects a TV pressure-limit stall.
+   */
+  @Test
+  void testRunTyped_tvFlashPressureLimitStall() {
+    FlashRequest request = new FlashRequest().setFlashType("TV").setTemperature(new ValueWithUnit(15.0, "C"))
+        .setPressure(new ValueWithUnit(30.0, "bara")).addComponent("methane", 1.0)
+        .setVolume(new ValueWithUnit(1.0e-7, "m3/mol"));
+
+    ApiEnvelope<FlashResult> result = FlashRunner.runTyped(request);
+
+    assertFalse(result.isSuccess());
+    assertEquals("FLASH_ERROR", result.getErrors().get(0).getCode());
+  }
+
   @Test
   void testRunTyped_prModel() {
     FlashRequest request = new FlashRequest().setModel("PR").setTemperature(new ValueWithUnit(300.0, "K"))

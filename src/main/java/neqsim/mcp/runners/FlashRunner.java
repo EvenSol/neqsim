@@ -26,6 +26,7 @@ import neqsim.thermo.system.SystemSrkCPAstatoil;
 import neqsim.thermo.system.SystemSrkEos;
 import neqsim.thermo.system.SystemUMRPRUMCEos;
 import neqsim.thermodynamicoperations.ThermodynamicOperations;
+import neqsim.thermodynamicoperations.flashops.TVflash;
 
 /**
  * Stateless flash calculation runner for MCP integration.
@@ -267,6 +268,8 @@ public class FlashRunner {
         return errorJson("UNKNOWN_FLASH_TYPE", "Unknown flash type: " + flashType,
             "Use one of: " + SUPPORTED_FLASH_TYPES);
       }
+
+      requireTvFlashConvergence(ops);
 
       // Initialize all properties (thermo + transport)
       if ("ECPA".equals(model)) {
@@ -729,6 +732,8 @@ public class FlashRunner {
             "Use one of: " + SUPPORTED_FLASH_TYPES);
       }
 
+      requireTvFlashConvergence(ops);
+
       if ("ECPA".equals(model)) {
         ElectrolyteFlash.checkPhase(fluid);
       }
@@ -783,6 +788,22 @@ public class FlashRunner {
    */
   private static ApiEnvelope<FlashResult> typedError(String code, String message, String remediation) {
     return ApiEnvelope.<FlashResult>error(code, message, remediation).withTool("runFlash");
+  }
+
+  /**
+   * Rejects a TV result whose pressure solve did not meet the volume residual tolerance.
+   *
+   * @param operations thermodynamic operations containing the completed flash
+   * @throws IllegalStateException if the completed TV flash did not converge
+   */
+  private static void requireTvFlashConvergence(ThermodynamicOperations operations) {
+    if (operations.getOperation() instanceof TVflash) {
+      TVflash tvFlash = (TVflash) operations.getOperation();
+      if (!tvFlash.isConverged()) {
+        throw new IllegalStateException(
+            "TV flash did not converge; volume residual is " + tvFlash.calcdQdV() + " internal volume units");
+      }
+    }
   }
 
   /**

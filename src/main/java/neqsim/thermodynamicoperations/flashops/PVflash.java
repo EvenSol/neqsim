@@ -29,7 +29,7 @@ public class PVflash extends QfuncFlash {
   /** Serialization version UID. */
   private static final long serialVersionUID = 1000;
 
-  /** Specified volume in m³. */
+  /** Specified volume in NeqSim internal units (1e-5 m3). */
   private double Vspec = 0;
 
   /** TP flash calculator. */
@@ -39,7 +39,7 @@ public class PVflash extends QfuncFlash {
    * Constructor for PVflash.
    *
    * @param system a {@link neqsim.thermo.system.SystemInterface} object
-   * @param Vspec specified volume in m³
+   * @param Vspec specified volume in NeqSim internal units (1e-5 m3)
    */
   public PVflash(SystemInterface system, double Vspec) {
     this.system = system;

@@ -1037,29 +1037,48 @@ public class ThermodynamicOperations implements java.io.Serializable, Cloneable 
   /**
    * TVflash.
    *
-   * @param Vspec a double
-   * @param unit a {@link java.lang.String} object
+   * @param Vspec the specified volume
+   * @param unit volume unit: m3, m3/mol, L, or cm3
+   * @throws IllegalArgumentException if the volume unit is not supported
    */
   public void TVflash(double Vspec, String unit) {
-    double conversionFactor = 1.0;
-    switch (unit) {
-    case "m3":
-      conversionFactor = 1.0e5;
-      break;
-    default:
-      break;
-    }
-    TVflash(Vspec * conversionFactor);
+    TVflash(volumeToInternalUnits(Vspec, unit));
   }
 
   /**
    * TVflash.
    *
-   * @param Vspec a double
+   * @param Vspec specified volume in NeqSim internal units (1e-5 m3)
    */
   public void TVflash(double Vspec) {
     operation = new TVflash(system, Vspec);
     getOperation().run();
+  }
+
+  /**
+   * Converts an absolute or molar volume to NeqSim internal volume units.
+   *
+   * @param volume specified volume
+   * @param unit volume unit
+   * @return volume in units of 1e-5 m3
+   * @throws IllegalArgumentException if the unit is not supported
+   */
+  private double volumeToInternalUnits(double volume, String unit) {
+    if (unit == null) {
+      throw new IllegalArgumentException("Volume unit must be one of m3, m3/mol, L, or cm3");
+    }
+    switch (unit) {
+    case "m3":
+      return volume * 1.0e5;
+    case "m3/mol":
+      return volume * system.getTotalNumberOfMoles() * 1.0e5;
+    case "L":
+      return volume * 1.0e2;
+    case "cm3":
+      return volume * 0.1;
+    default:
+      throw new IllegalArgumentException("Unsupported volume unit '" + unit + "'. Use m3, m3/mol, L, or cm3");
+    }
   }
 
   /**
@@ -1165,18 +1184,11 @@ public class ThermodynamicOperations implements java.io.Serializable, Cloneable 
    * Performs a Pressure-Volume (PV) flash calculation with unit specification.
    *
    * @param Vspec specified volume
-   * @param unit Supported units are m3
+   * @param unit volume unit: m3, m3/mol, L, or cm3
+   * @throws IllegalArgumentException if the volume unit is not supported
    */
   public void PVflash(double Vspec, String unit) {
-    double conversionFactor = 1.0;
-    switch (unit) {
-    case "m3":
-      conversionFactor = 1.0e5;
-      break;
-    default:
-      break;
-    }
-    PVflash(Vspec * conversionFactor);
+    PVflash(volumeToInternalUnits(Vspec, unit));
   }
 
   /**

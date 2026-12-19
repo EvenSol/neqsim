@@ -1685,10 +1685,10 @@ public class JsonProcessBuilder {
           "Specify a temperature in kelvin or a [value, unit] pair"));
     }
     if (props.has("topPressure")) {
-      column.setTopPressure(props.get("topPressure").getAsDouble());
+      setColumnPressure(column, name, "topPressure", props.get("topPressure"));
     }
     if (props.has("bottomPressure")) {
-      column.setBottomPressure(props.get("bottomPressure").getAsDouble());
+      setColumnPressure(column, name, "bottomPressure", props.get("bottomPressure"));
     }
     if (hasCondenser && props.has("refluxRatio")) {
       try {
@@ -1710,6 +1710,43 @@ public class JsonProcessBuilder {
       } catch (RuntimeException ex) {
         warnings.add("Could not set reboiler duty on column " + name + ": " + ex.getMessage());
       }
+    }
+  }
+
+  /**
+   * Sets a column pressure from a numeric bara value or a pressure-unit pair.
+   *
+   * @param column the column to configure
+   * @param name column name for diagnostics
+   * @param property pressure property name
+   * @param value JSON pressure specification
+   */
+  private void setColumnPressure(DistillationColumn column, String name, String property, JsonElement value) {
+    try {
+      JsonElement number = value;
+      if (value.isJsonArray()) {
+        JsonArray pair = value.getAsJsonArray();
+        if (pair.size() != 2 || !pair.get(1).isJsonPrimitive() || !pair.get(1).getAsJsonPrimitive().isString()) {
+          throw new IllegalArgumentException("Expected a [number, unit] pair");
+        }
+        number = pair.get(0);
+      }
+      if (!number.isJsonPrimitive() || !number.getAsJsonPrimitive().isNumber()) {
+        throw new IllegalArgumentException("Expected a numeric pressure");
+      }
+      double pressure = fluidPressureBara(value);
+      if (!Double.isFinite(pressure) || pressure <= 0.0) {
+        throw new IllegalArgumentException("Absolute pressure must be positive and finite");
+      }
+      if ("topPressure".equals(property)) {
+        column.setTopPressure(pressure);
+      } else {
+        column.setBottomPressure(pressure);
+      }
+    } catch (RuntimeException ex) {
+      errors.add(new SimulationResult.ErrorDetail("INVALID_COLUMN_PRESSURE",
+          "Invalid " + property + " on column '" + name + "': " + ex.getMessage(), name,
+          "Specify a positive finite absolute pressure in bara or a [number, pressure unit] pair"));
     }
   }
 

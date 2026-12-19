@@ -308,12 +308,22 @@ The `inlet` field on each equipment definition uses dot-notation to specify whic
 | `"HP Sep.liquidOut"` | `HPSep.getLiquidOutStream()` |
 | `"HP Sep.oilOut"` | `HPSep.getOilOutStream()` |
 | `"HP Sep.waterOut"` | `HPSep.getWaterOutStream()` |
+| `"stab.gasOut"` | Distillation column `stab.getGasOutStream()` (overhead) |
+| `"stab.liquidOut"` | Distillation column `stab.getLiquidOutStream()` (bottoms) |
 | `"Comp.outlet"` | `Comp.getOutletStream()` |
 
 Port aliases are case-insensitive: `gasOut`, `gas`, `liquidOut`, `liquid`, `oilOut`, `oil`, `waterOut`, `water`, `outlet`.
 Additional aliases accepted by the builder include `out`, `outStream`, `gasOutStream`,
 `liquidOutStream`, `split0`, `split1`, `splitStream_0`, `splitStream_1`, `outlet0`, `outlet1`,
 `hx0`, and `hx1`.
+
+For a `DistillationColumn`, `topPressure` and `bottomPressure` accept a JSON number
+in bara or a `[number, "unit"]` pair, for example `[350, "kPa"]` or
+`[2, "barg"]`. Supported units are `bara`, `bar`, `barg`, `psi`, `psia`,
+`psig`, `Pa`, `kPa`, `MPa`, and `atm`. The converted absolute pressure must be
+positive and finite. Invalid specifications return
+`INVALID_COLUMN_PRESSURE` identifying the column and property; check errors
+and warnings before using the process.
 
 ### Programmatic Wiring on ProcessSystem
 

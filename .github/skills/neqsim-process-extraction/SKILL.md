@@ -1,7 +1,7 @@
 ---
 name: neqsim-process-extraction
 description: "Extracts process simulation data from unstructured sources (text, tables, PFDs, data sheets, STID/E3D line lists) and converts it to NeqSim JSON builder format or PipingRouteBuilder route models. USE WHEN: a user provides a process description, PFD, operating data, line-list table, or design document and wants a running NeqSim simulation. Covers equipment mapping, stream wiring, route hydraulics, unit conversion, composition normalization, and confidence scoring."
-last_verified: "2026-12-09"
+last_verified: "2026-12-19"
 ---
 
 # NeqSim Process Extraction Skill
@@ -331,6 +331,12 @@ No required properties. Operates at inlet conditions.
 | `numberOfTrays` | integer | 10 | Number of theoretical trays |
 | `hasReboiler` | boolean | true | Whether column has a reboiler |
 | `hasCondenser` | boolean | true | Whether column has a condenser |
+| `topPressure`, `bottomPressure` | number or `[number, "unit"]` | — | Number in bara, or a supported pressure unit such as `[350, "kPa"]` or `[2, "barg"]` |
+
+Use `Column.gasOut` and `Column.liquidOut` for overhead and bottoms. Converted
+absolute pressures must be positive and finite; invalid specifications return
+`INVALID_COLUMN_PRESSURE` with the column and property. See the
+[JSON builder guide](../../../docs/integration/web_api_json_process_builder.md#dot-notation-references).
 
 ### HeatExchanger (Multi-Inlet)
 
@@ -2181,7 +2187,6 @@ no components. Always validate `len(components) > 0` before generating JSON.
 
 The following equipment types are NOT supported by `fromJson()`:
 - `Absorber` — use `Separator` chain or hybrid approach
-- `DistillationColumn` — use hybrid approach (build column in Python/Java)
 - `Reactor` — use hybrid approach with `GibbsReactor` in Python/Java
 - `Filter` — not in JSON builder
 

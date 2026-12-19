@@ -175,11 +175,91 @@ class JsonProcessBuilderTest {
     assertNotNull(col, "DistillationColumn should be built from JSON");
     assertEquals(373.15, col.getCondenser().getOutletTemperature(), 1e-9);
     assertEquals(473.15, col.getReboiler().getOutletTemperature(), 1e-9);
+    assertEquals(10.0, col.getTopPressure(), 1e-9);
+    assertEquals(10.5, col.getBottomPressure(), 1e-9);
     assertFalse(new JsonProcessBuilder().build(json.replace("\"C\"], \"reboiler", "\"bad\"], \"reboiler")).isSuccess());
     // The reflux-ratio spec (nested on the condenser) must have been applied — this is the spec the
     // generic property applier cannot reach and the new configureDistillationColumn handles.
     assertEquals(1.5, col.getCondenser().getRefluxRatio(), 1e-9,
         "Reflux-ratio spec from JSON must be applied to the column condenser");
+  }
+
+  /**
+   * Builds a column with downstream consumers of both material outlets.
+   *
+   * @param pressures JSON fragment containing column pressure properties
+   * @return process definition
+   */
+  private static String columnPressureJson(String pressures) {
+    return "{\"fluid\":{\"model\":\"SRK\",\"temperature\":300,\"pressure\":10,"
+        + "\"components\":{\"propane\":0.4,\"n-butane\":0.35,\"n-pentane\":0.25}},\"process\":["
+        + "{\"type\":\"Stream\",\"name\":\"feed\"},"
+        + "{\"type\":\"DistillationColumn\",\"name\":\"stab\",\"inlet\":\"feed\","
+        + "\"properties\":{\"numberOfTrays\":5,\"feedTray\":3," + pressures + "}},"
+        + "{\"type\":\"Cooler\",\"name\":\"overhead\",\"inlet\":\"stab.gasOut\"},"
+        + "{\"type\":\"Cooler\",\"name\":\"bottoms\",\"inlet\":\"stab.liquidOut\"}]}";
+  }
+
+  /** Unit-pair pressures must not drop the column or its downstream connections. */
+  @Test
+  void testDistillationColumnPressureUnitsAndOutlets() {
+    String[] specifications = {"\"topPressure\":[3,\"bara\"],\"bottomPressure\":3.5",
+        "\"topPressure\":3,\"bottomPressure\":[350,\"kPa\"]",
+        "\"topPressure\":[2,\"barg\"],\"bottomPressure\":[0.35,\"MPa\"]"};
+    double[] tops = {3.0, 3.0, 3.01325};
+    for (int i = 0; i < specifications.length; i++) {
+      SimulationResult result = new JsonProcessBuilder().build(columnPressureJson(specifications[i]));
+      assertTrue(result.isSuccess(), result.getErrors().toString());
+      ProcessSystem process = result.getProcessSystem();
+      DistillationColumn column = (DistillationColumn) process.getUnit("stab");
+      assertNotNull(column);
+      assertEquals(tops[i], column.getTopPressure(), 1e-9);
+      assertEquals(3.5, column.getBottomPressure(), 1e-9);
+      assertNotNull(column.getGasOutStream());
+      assertNotNull(column.getLiquidOutStream());
+      assertSame(column.getGasOutStream(), ((Cooler) process.getUnit("overhead")).getInletStream());
+      assertSame(column.getLiquidOutStream(), ((Cooler) process.getUnit("bottoms")).getInletStream());
+    }
+  }
+
+  /** The wired outlets remain connected after running a column with unit-pair pressures. */
+  @Test
+  void testDistillationColumnPressureUnitsRun() {
+    String json = "{\"fluid\":{\"model\":\"SRK\",\"temperature\":298.15,\"pressure\":5,"
+        + "\"mixingRule\":\"classic\",\"components\":{\"methane\":0.5,\"ethane\":0.5}},"
+        + "\"process\":[{\"type\":\"Stream\",\"name\":\"feed\",\"properties\":{\"flowRate\":[2,\"mol/sec\"]}},"
+        + "{\"type\":\"DistillationColumn\",\"name\":\"stab\",\"inlet\":\"feed\","
+        + "\"properties\":{\"numberOfTrays\":1,\"feedTray\":1,\"topPressure\":[500,\"kPa\"],"
+        + "\"bottomPressure\":[5,\"bara\"]}},"
+        + "{\"type\":\"Cooler\",\"name\":\"overhead\",\"inlet\":\"stab.gasOut\"},"
+        + "{\"type\":\"Cooler\",\"name\":\"bottoms\",\"inlet\":\"stab.liquidOut\"}]}";
+    SimulationResult result = new JsonProcessBuilder().build(json);
+    assertTrue(result.isSuccess(), result.getErrors().toString());
+    ProcessSystem process = result.getProcessSystem();
+    DistillationColumn column = (DistillationColumn) process.getUnit("stab");
+    column.setSolverType(DistillationColumn.SolverType.DAMPED_SUBSTITUTION);
+    column.setRelaxationFactor(0.5);
+    process.run();
+    assertTrue(column.solved(), column.getConvergenceDiagnostics());
+    assertSame(column.getGasOutStream(), ((Cooler) process.getUnit("overhead")).getInletStream());
+    assertSame(column.getLiquidOutStream(), ((Cooler) process.getUnit("bottoms")).getInletStream());
+    double products = column.getGasOutStream().getFlowRate("kg/hr") + column.getLiquidOutStream().getFlowRate("kg/hr");
+    assertEquals(((Stream) process.getUnit("feed")).getFlowRate("kg/hr"), products, 0.1);
+  }
+
+  /** Invalid pressure inputs must identify the property and column. */
+  @Test
+  void testInvalidDistillationColumnPressures() {
+    String[] invalidValues = {"[3,\"invalid\"]", "[3]", "[3,\"bara\",4]", "[\"3\",\"bara\"]", "[3,42]", "null", "{}",
+        "\"3\"", "1e999", "0", "-1", "[-2,\"barg\"]"};
+    for (String property : new String[] {"topPressure", "bottomPressure"}) {
+      for (String value : invalidValues) {
+        SimulationResult result = new JsonProcessBuilder().build(columnPressureJson("\"" + property + "\":" + value));
+        assertTrue(result.isError(), property + "=" + value);
+        assertTrue(result.getErrors().stream().anyMatch(error -> "INVALID_COLUMN_PRESSURE".equals(error.getCode())
+            && "stab".equals(error.getUnit()) && error.getMessage().contains(property)), property + "=" + value);
+      }
+    }
   }
 
   @Test

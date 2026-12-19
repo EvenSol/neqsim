@@ -1,7 +1,7 @@
 ---
 name: neqsim-standards-lookup
 description: "Industry standards lookup and compliance tracking for NeqSim engineering tasks. USE WHEN: any engineering task requires standards compliance (API, ISO, NORSOK, DNV, ASME, EN, ASTM), ISO 18453 / GERG-water water dew point, risk assessment, or safety analysis. Provides equipment-to-standards mapping, calculation setup rules, database query patterns, results.json schema for standards_applied, and risk standards quick-reference."
-last_verified: "2026-12-14"
+last_verified: "2026-12-19"
 ---
 
 # NeqSim Standards Lookup
@@ -525,6 +525,13 @@ NeqSim has extensive gas quality standard implementations in `neqsim.standards.g
 | GPA 2145 | `Standard_ISO6976` (via) | Physical constants for hydrocarbons |
 | EN 16723 | — | Biomethane injection quality |
 | EN 16726 | — | Gas quality — H-gas specification |
+
+For MCP `calculateStandard`, select `ISO6976_2016` explicitly for the 2016
+implementation. Set the volume and combustion reference temperatures and
+calculation type in `standardConfig`; inspect the returned basis, reference
+conditions and `componentsNotDefinedByStandard`. Automatic validation is not
+an ISO conformity or sales-specification assessment. See the
+[ISO 6976 MCP contract](../../../docs/standards/iso6976_calorific_values.md#mcp-calculatestandard).
 
 ## Oil Quality Standards
 

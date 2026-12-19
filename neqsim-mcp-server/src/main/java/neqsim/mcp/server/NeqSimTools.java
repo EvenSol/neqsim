@@ -1303,8 +1303,10 @@ public class NeqSimTools {
   public String calculateStandard(
       @ToolArg(description = "JSON specification with: 'components' (composition map), "
           + "'model' (SRK/PR), 'temperature_C', 'pressure_bara', and "
-          + "'standard' (ISO6976, ISO12213, AGA3, ASTM_D86, etc.). "
-          + "Some standards require additional parameters in 'standardConfig'.") String standardJson) {
+          + "'standard' (ISO6976, ISO6976_2016, ISO12213, AGA3, ASTM_D86, etc.). "
+          + "For ISO6976 and ISO6976_2016, 'standardConfig' accepts "
+          + "'volumeReferenceTemperature_C', 'energyReferenceTemperature_C', and 'calculationType' "
+          + "(volume, mass, molar); these may instead be top-level fields, but not both.") String standardJson) {
     String policyBlocked = enforceToolAccess("calculateStandard");
     if (policyBlocked != null) {
       return policyBlocked;

@@ -701,6 +701,36 @@ for name, vol_t, comb_t in conditions:
 
 ---
 
+## MCP calculateStandard
+
+Select `ISO6976` for the 1995 implementation or `ISO6976_2016` for 2016.
+For either edition, put `volumeReferenceTemperature_C`,
+`energyReferenceTemperature_C`, and `calculationType` in `standardConfig` or
+at the top level, but do not repeat a field in both places. The MCP defaults
+are 15 °C, 15 °C and `volume`, independently of the direct constructor defaults.
+Volume temperatures are 0, 15, 15.55 or 20 °C; combustion temperatures also
+include 25 °C. The legacy 15.55 key is not exactly 60 °F.
+The basis is `volume`, `mass` or `molar`. Unknown nested options and invalid
+values are rejected. `standardConfig` is not supported for other standards.
+
+The response reports the edition, actual reference temperatures, real reference
+state, reference pressure (1.01325 bara), basis and energy unit. Energy and
+Wobbe fields use `kJ_m3`, `kJ_kg`, or `kJ_mol` as appropriate; the volume is
+at the reported reference conditions. Legacy `*_Sm3` fields are returned only
+for 15 °C volume calculations. Consumers using them for other bases must migrate
+to the basis-specific fields. The unsuffixed Wobbe values use `energyUnit`.
+The mass and molar Wobbe values follow the direct NeqSim API's selected basis;
+they are not the conventional volumetric Wobbe index.
+
+`componentsNotDefinedByStandard` identifies approximated component constants.
+The calculation is not a specification assessment: the direct implementation's
+`isOnSpec()` is unconditional, so MCP reports `specificationAssessment` as
+`not performed` instead. General automatic validation does not establish ISO
+conformity or custody-transfer suitability; independently review inputs,
+component coverage, results and the applicable standard.
+
+---
+
 ## Choosing the Standard Version
 
 | Consideration | Use 1995 (`Standard_ISO6976`) | Use 2016 (`Standard_ISO6976_2016`) |

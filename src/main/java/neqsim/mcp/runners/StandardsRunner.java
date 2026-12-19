@@ -84,6 +84,12 @@ public class StandardsRunner {
     if (!SUPPORTED_STANDARDS.contains(standard)) {
       return errorJson("UNKNOWN_STANDARD", "Unknown standard: " + standard, "Use one of: " + SUPPORTED_STANDARDS);
     }
+    if (!"ISO6976".equals(standard) && !"ISO6976_2016".equals(standard)
+        && (input.has("standardConfig") || input.has("volumeReferenceTemperature_C")
+            || input.has("energyReferenceTemperature_C") || input.has("calculationType"))) {
+      return errorJson("INPUT_ERROR", "ISO 6976 options are supported only for ISO6976 and ISO6976_2016",
+          "Remove ISO 6976 options and use the documented parameters for the selected standard");
+    }
 
     // --- Create fluid ---
     if (!input.has("components")) {
@@ -214,43 +220,104 @@ public class StandardsRunner {
    * @return JSON with calorific values, Wobbe index, density
    */
   private static JsonObject runISO6976(SystemInterface fluid, JsonObject input, boolean use2016) {
-    double volRefT = input.has("volumeReferenceTemperature_C") ? input.get("volumeReferenceTemperature_C").getAsDouble()
-        : 15.0;
-    double energyRefT = input.has("energyReferenceTemperature_C")
-        ? input.get("energyReferenceTemperature_C").getAsDouble()
-        : 15.0;
-    String calcType = input.has("calculationType") ? input.get("calculationType").getAsString() : "volume";
+    JsonObject config = new JsonObject();
+    if (input.has("standardConfig")) {
+      if (!input.get("standardConfig").isJsonObject()) {
+        throw new IllegalArgumentException("standardConfig must be an object");
+      }
+      config = input.getAsJsonObject("standardConfig");
+      for (Map.Entry<String, JsonElement> entry : config.entrySet()) {
+        if (!Arrays.asList("volumeReferenceTemperature_C", "energyReferenceTemperature_C", "calculationType")
+            .contains(entry.getKey())) {
+          throw new IllegalArgumentException("Unknown ISO 6976 standardConfig key: " + entry.getKey());
+        }
+        if (input.has(entry.getKey())) {
+          throw new IllegalArgumentException("Specify " + entry.getKey() + " only once, not at both levels");
+        }
+      }
+    }
+    JsonElement volInput = input.has("volumeReferenceTemperature_C") ? input.get("volumeReferenceTemperature_C")
+        : config.get("volumeReferenceTemperature_C");
+    JsonElement energyInput = input.has("energyReferenceTemperature_C") ? input.get("energyReferenceTemperature_C")
+        : config.get("energyReferenceTemperature_C");
+    JsonElement typeInput = input.has("calculationType") ? input.get("calculationType") : config.get("calculationType");
+    double volRefT = isoReferenceTemperature(volInput, 15.0, "volumeReferenceTemperature_C");
+    double energyRefT = isoReferenceTemperature(energyInput, 15.0, "energyReferenceTemperature_C");
+    if (Math.abs(volRefT - 25.0) <= 1.0e-9) {
+      throw new IllegalArgumentException("ISO 6976 volume reference must be 0, 15, 15.55 or 20 degC");
+    }
+    if (typeInput != null && (!typeInput.isJsonPrimitive() || !typeInput.getAsJsonPrimitive().isString())) {
+      throw new IllegalArgumentException("calculationType must be volume, mass or molar");
+    }
+    String calcType = typeInput == null ? "volume" : typeInput.getAsString();
+    if (!Arrays.asList("volume", "mass", "molar").contains(calcType)) {
+      throw new IllegalArgumentException("calculationType must be volume, mass or molar");
+    }
 
     neqsim.standards.gasquality.Standard_ISO6976 iso;
     if (use2016) {
-      iso = new neqsim.standards.gasquality.Standard_ISO6976_2016(fluid);
+      iso = new neqsim.standards.gasquality.Standard_ISO6976_2016(fluid, volRefT, energyRefT, calcType);
     } else {
       iso = new neqsim.standards.gasquality.Standard_ISO6976(fluid, volRefT, energyRefT, calcType);
     }
     iso.calculate();
 
     JsonObject data = new JsonObject();
-    // Standard_ISO6976 returns energy quantities in kJ per reference volume; the *_MJ_Sm3 fields
-    // are published in MJ, so convert rather than relabel.
     double superiorCalorific = iso.getValue("SuperiorCalorificValue");
     double inferiorCalorific = iso.getValue("InferiorCalorificValue");
     double superiorWobbe = iso.getValue("SuperiorWobbeIndex");
     double inferiorWobbe = iso.getValue("InferiorWobbeIndex");
-    data.addProperty("superiorCalorificValue_MJ_Sm3", superiorCalorific / 1000.0);
-    data.addProperty("inferiorCalorificValue_MJ_Sm3", inferiorCalorific / 1000.0);
-    data.addProperty("superiorCalorificValue_kJ_Sm3", superiorCalorific);
-    data.addProperty("inferiorCalorificValue_kJ_Sm3", inferiorCalorific);
-    data.addProperty("superiorWobbeIndex_MJ_Sm3", superiorWobbe / 1000.0);
-    data.addProperty("inferiorWobbeIndex_MJ_Sm3", inferiorWobbe / 1000.0);
+    if (!Double.isFinite(superiorCalorific) || !Double.isFinite(inferiorCalorific) || !Double.isFinite(superiorWobbe)
+        || !Double.isFinite(inferiorWobbe) || !Double.isFinite(iso.getValue("RelativeDensity"))
+        || !Double.isFinite(iso.getValue("CompressionFactor")) || !Double.isFinite(iso.getValue("MolarMass"))) {
+      throw new IllegalArgumentException("ISO 6976 calculation produced non-finite results");
+    }
+    String basis = "mass".equals(calcType) ? "kg" : "molar".equals(calcType) ? "mol" : "m3";
+    data.addProperty("superiorCalorificValue_kJ_" + basis, superiorCalorific);
+    data.addProperty("inferiorCalorificValue_kJ_" + basis, inferiorCalorific);
+    data.addProperty("superiorWobbeIndex_kJ_" + basis, superiorWobbe);
+    data.addProperty("inferiorWobbeIndex_kJ_" + basis, inferiorWobbe);
+    if ("volume".equals(calcType) && iso.getVolRefT() == 15.0) {
+      data.addProperty("superiorCalorificValue_MJ_Sm3", superiorCalorific / 1000.0);
+      data.addProperty("inferiorCalorificValue_MJ_Sm3", inferiorCalorific / 1000.0);
+      data.addProperty("superiorCalorificValue_kJ_Sm3", superiorCalorific);
+      data.addProperty("inferiorCalorificValue_kJ_Sm3", inferiorCalorific);
+      data.addProperty("superiorWobbeIndex_MJ_Sm3", superiorWobbe / 1000.0);
+      data.addProperty("inferiorWobbeIndex_MJ_Sm3", inferiorWobbe / 1000.0);
+    }
     data.addProperty("superiorWobbeIndex", superiorWobbe);
     data.addProperty("inferiorWobbeIndex", inferiorWobbe);
     data.addProperty("relativeDensity", iso.getValue("RelativeDensity"));
     data.addProperty("molarMass_kg_kmol", iso.getValue("MolarMass"));
     data.addProperty("compressionFactor", iso.getValue("CompressionFactor"));
-    data.addProperty("isOnSpec", iso.isOnSpec());
-    data.addProperty("volumeReferenceTemperature_C", volRefT);
-    data.addProperty("energyReferenceTemperature_C", energyRefT);
+    data.addProperty("edition", use2016 ? "ISO 6976:2016" : "ISO 6976:1995");
+    data.addProperty("calculationType", iso.getReferenceType());
+    data.addProperty("energyUnit", "kJ/" + basis);
+    data.addProperty("referenceState", iso.getReferenceState());
+    data.addProperty("volumeReferencePressure_bara", 1.01325);
+    data.addProperty("volumeReferenceTemperature_C", iso.getVolRefT());
+    data.addProperty("energyReferenceTemperature_C", iso.getEnergyRefT());
+    data.add("componentsNotDefinedByStandard", GSON.toJsonTree(iso.getComponentsNotDefinedByStandard()));
+    data.addProperty("specificationAssessment", "not performed");
     return data;
+  }
+
+  /**
+   * Reads a numerical ISO reference temperature without silently coercing strings or nulls.
+   *
+   * @param value supplied JSON value, or null if absent
+   * @param defaultValue value to use when absent
+   * @param name input field name
+   * @return finite temperature in degrees Celsius
+   */
+  private static double isoReferenceTemperature(JsonElement value, double defaultValue, String name) {
+    if (value == null) {
+      return defaultValue;
+    }
+    if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber() || !Double.isFinite(value.getAsDouble())) {
+      throw new IllegalArgumentException(name + " must be a finite number");
+    }
+    return value.getAsDouble();
   }
 
   /**

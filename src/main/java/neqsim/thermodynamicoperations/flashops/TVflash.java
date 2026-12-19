@@ -60,7 +60,7 @@ public class TVflash extends Flash {
    * For multiphase systems, the total derivative is the sum of individual phase derivatives.
    * </p>
    *
-   * @return dV/dP in cm³/bar
+   * @return dV/dP in internal volume units per bar
    */
   public double calcdQdVdP() {
     double dQdVP = 0.0;
@@ -77,7 +77,7 @@ public class TVflash extends Flash {
   /**
    * Calculate volume residual (current volume - specified volume).
    *
-   * @return volume residual in cm³
+   * @return volume residual in internal units (1e-5 m3)
    */
   public double calcdQdV() {
     return system.getVolume() - Vspec;

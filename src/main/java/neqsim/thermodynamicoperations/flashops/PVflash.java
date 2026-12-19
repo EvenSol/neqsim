@@ -50,7 +50,7 @@ public class PVflash extends QfuncFlash {
   /**
    * Calculates the residual dQ = V - Vspec.
    *
-   * @return volume residual in m³
+   * @return volume residual in internal units (1e-5 m3)
    */
   @Override
   public double calcdQdT() {
@@ -64,7 +64,7 @@ public class PVflash extends QfuncFlash {
    * With NeqSim sign convention: getdVdTpn returns -dV/dT, so we negate it.
    * </p>
    *
-   * @return derivative of volume with respect to temperature at constant P
+   * @return derivative in internal volume units per K
    */
   @Override
   public double calcdQdTT() {

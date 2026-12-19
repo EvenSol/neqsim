@@ -33,6 +33,10 @@ class SchemaCatalogTest {
     assertTrue(props.has("flashType"));
     assertTrue(props.has("components"));
     assertTrue(props.has("mixingRule"));
+    JsonObject volume = props.getAsJsonObject("volume");
+    JsonObject volumeWithUnit = volume.getAsJsonArray("oneOf").get(1).getAsJsonObject();
+    assertTrue(volumeWithUnit.getAsJsonObject("properties").getAsJsonObject("unit").getAsJsonArray("enum")
+        .contains(JsonParser.parseString("\"cm3\"")));
   }
 
   @Test

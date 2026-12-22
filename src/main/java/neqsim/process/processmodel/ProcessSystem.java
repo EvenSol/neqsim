@@ -2436,6 +2436,59 @@ public class ProcessSystem extends SimulationBaseClass {
   }
 
   /**
+   * Counts the extra passes that a change needs to travel through units placed before the units that feed them.
+   *
+   * <p>
+   * Units in a recycle section run in the given order. A unit placed before one of its feeding units reads the outlet
+   * of the previous pass, so a change reaches the recycle one pass late for every such connection on its path. Until
+   * then the recycle compares two equal old states and reports no residual. A converged pass is therefore accepted only
+   * after this number of further converged passes. The value is zero for units in calculation order.
+   * </p>
+   *
+   * @param order units in execution order
+   * @return largest number of out-of-order material connections on a path, not counting connections from a recycle
+   */
+  private int countPropagationPasses(List<ProcessEquipmentInterface> order) {
+    Map<ProcessEquipmentInterface, Integer> position = new IdentityHashMap<>();
+    for (int i = 0; i < order.size(); i++) {
+      position.put(order.get(i), i);
+    }
+    List<int[]> connections = new ArrayList<>();
+    int outOfOrder = 0;
+    for (ProcessEdge edge : buildGraph().getEdges()) {
+      ProcessEquipmentInterface source = edge.getSource().getEquipment();
+      Integer from = position.get(source);
+      Integer to = position.get(edge.getTarget().getEquipment());
+      if (edge.getEdgeType() != ProcessEdge.EdgeType.MATERIAL || source instanceof Recycle || from == null || to == null
+          || from.equals(to)) {
+        continue;
+      }
+      int delay = from > to ? 1 : 0;
+      outOfOrder += delay;
+      connections.add(new int[] {from, to, delay});
+    }
+    if (outOfOrder == 0) {
+      return 0;
+    }
+    int[] delays = new int[order.size()];
+    int longest = 0;
+    boolean changed = true;
+    // Without an untorn loop the longest path settles within one sweep per unit.
+    for (int sweep = 0; changed && sweep < order.size(); sweep++) {
+      changed = false;
+      for (int[] connection : connections) {
+        int delay = Math.min(outOfOrder, delays[connection[0]] + connection[2]);
+        if (delay > delays[connection[1]]) {
+          delays[connection[1]] = delay;
+          longest = Math.max(longest, delay);
+          changed = true;
+        }
+      }
+    }
+    return longest;
+  }
+
+  /**
    * Returns whether a recycle auto-deactivated during the current physical pass.
    *
    * <p>
@@ -2503,6 +2556,8 @@ public class ProcessSystem extends SimulationBaseClass {
       // Iterate until convergence
       boolean isConverged = true;
       int iter = 0;
+      int convergedPasses = 0;
+      int propagationPasses = 0;
       double bestRecycleError = Double.POSITIVE_INFINITY;
       int recycleNoProgress = 0;
       final RunBudget loopBudget = budget();
@@ -2601,7 +2656,12 @@ public class ProcessSystem extends SimulationBaseClass {
         if (!isConverged && loopBudget.getStallWindow() > 0 && !loopBudget.isTripped()) {
           stallTracker.record(normalizedLoopResidual(plan.iterativeSection, true), iter);
         }
-      } while ((!isConverged || (iter < 2 && (requireRecycleConfirmation || hasAutoDeactivatedRecycle()))) && iter < 100
+        if (isConverged && convergedPasses == 0) {
+          propagationPasses = countPropagationPasses(plan.iterativeSection);
+        }
+        convergedPasses = isConverged ? convergedPasses + 1 : 0;
+      } while ((!isConverged || convergedPasses <= propagationPasses
+          || (iter < 2 && (requireRecycleConfirmation || hasAutoDeactivatedRecycle()))) && iter < 100
           && !Thread.currentThread().isInterrupted() && !loopBudget.checkStop(null));
     }
 
@@ -3682,6 +3742,8 @@ public class ProcessSystem extends SimulationBaseClass {
 
     boolean isConverged = true;
     int iter = 0;
+    int convergedPasses = 0;
+    int propagationPasses = 0;
     double bestRecycleError = Double.POSITIVE_INFINITY;
     int recycleNoProgress = 0;
     final RunBudget loopBudget = budget();
@@ -3765,8 +3827,13 @@ public class ProcessSystem extends SimulationBaseClass {
       if (!isConverged && loopBudget.getStallWindow() > 0 && !loopBudget.isTripped()) {
         stallTracker.record(normalizedLoopResidual(executionOrder, hasRecycle), iter);
       }
-    } while (((!isConverged || (iter < 2 && hasRecycle && (requireRecycleConfirmation || hasAutoDeactivatedRecycle())))
-        && iter < 100) && !runStep && !Thread.currentThread().isInterrupted() && !loopBudget.checkStop(null));
+      if (hasRecycle && isConverged && convergedPasses == 0) {
+        propagationPasses = countPropagationPasses(executionOrder);
+      }
+      convergedPasses = isConverged ? convergedPasses + 1 : 0;
+    } while (((!isConverged || (hasRecycle && convergedPasses <= propagationPasses)
+        || (iter < 2 && hasRecycle && (requireRecycleConfirmation || hasAutoDeactivatedRecycle()))) && iter < 100)
+        && !runStep && !Thread.currentThread().isInterrupted() && !loopBudget.checkStop(null));
 
     recycleSolveStagnated = hasRecycle && !recycleController.solvedAll()
         && recycleNoProgress >= RECYCLE_NO_PROGRESS_WINDOW && iter >= RECYCLE_MIN_STALL_ITERATIONS;

@@ -63,6 +63,17 @@ process.run();
 3. **Update Recycle**: New recycle stream values are calculated
 4. **Iterate**: Repeat until convergence
 
+Units inside a loop run in the order they were added. A unit added before one of the units that feed it, such as a
+mixer added before its inlet valves, reads the outlets of the previous pass. A change then reaches the recycle one pass
+late for each such connection on its path. `ProcessSystem.run()` counts these connections and accepts the loop only
+after that many further converged passes. Adding units in calculation order avoids the extra passes:
+
+| Flowsheet with one mixer before its inlet valves | Passes for an unchanged rerun |
+|---|---|
+| Units in calculation order | 1 |
+| Mixer added first | 2 |
+
+
 ---
 
 ## Steady-to-Dynamic Handoff

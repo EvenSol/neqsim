@@ -1,7 +1,7 @@
 ---
 name: neqsim-troubleshooting
 description: "Troubleshoot oil and gas process operating problems and NeqSim simulation failures. Route measured plant disturbances to the root-cause agent. USE WHEN: a simulation fails to converge, produces unexpected results, throws exceptions, or gives zero/NaN values. Covers flash non-convergence, recycle divergence, equipment errors, phase identification issues, and numerical problems."
-last_verified: "2026-12-12"
+last_verified: "2026-12-23"
 ---
 
 # NeqSim Troubleshooting Playbook
@@ -119,6 +119,7 @@ compressor power or a non-finite separator duty downstream.
 | 4 | Run `process.run()` twice — first run gets close, second run converges | Sequential substitution needs a warm start |
 | 5 | Check degrees of freedom — make sure the number of adjusters matches the number of specs | Over/under-specified systems cannot converge |
 | 6 | Simplify the loop: temporarily remove non-essential equipment and add back one at a time | Isolates which unit causes instability |
+| 7 | Add units in calculation order, a mixer after the valves that feed it | A unit placed before its feeds uses the previous pass. Up to 3.32.0 a rerun could then report `solved()` after one pass with a mass error near 0.3 %. Later versions run the extra passes (`RecycleOutOfOrderUnitTest`) |
 
 ## Adjuster Non-Convergence
 

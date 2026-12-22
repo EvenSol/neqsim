@@ -177,16 +177,22 @@ class TPflashCondensateEndpointConservationTest extends neqsim.NeqSimTest {
     }
   }
 
-  /** Checks that reusing the operation clears phase-removal history when the fluid becomes stable hot gas. */
+  /**
+   * Checks that one operation gives qualified endpoints when it is reused between a split and a stable hot gas.
+   *
+   * <p>
+   * The Newton step used to leave the feasible domain at 370 K and 330 bara, and the endpoint had to be recovered from a
+   * nonconservative collapse. The step is now discarded, so the ordinary iteration converges without the recovery.
+   * </p>
+   */
   @Test
   void reusedOperationClearsPhaseRemovalHistory() {
-    // 370.0 K and 330 bara still trigger the endpoint recovery with the corrected nC16 critical properties.
     SystemInterface fluid = createFluid(370.0, 330.0, false);
     TPflash flash = new TPflash(fluid);
     flash.run();
     assertEquals(2, fluid.getNumberOfPhases());
     assertQualified(fluid);
-    assertTrue(flash.getLastStabilityOutcome().startsWith("recovered nonconservative hydrocarbon endpoint"));
+    assertFalse(flash.getLastStabilityOutcome().startsWith("recovered nonconservative hydrocarbon endpoint"));
 
     fluid.setTemperature(800.0);
     fluid.setPressure(10.0);

@@ -1,6 +1,8 @@
 package neqsim.mcp.runners;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import com.google.gson.Gson;
@@ -49,7 +51,7 @@ public final class EngineeringValidator {
       // Apply all applicable rule sets
       checkTemperatureRanges(results, findings);
       checkPressureRanges(results, findings);
-      checkCompressorRules(results, findings);
+      checkCompressors(results, "compressor".equalsIgnoreCase(context), findings);
       checkSeparatorRules(results, findings);
       checkHeatExchangerRules(results, findings);
       checkPipelineRules(results, findings);
@@ -168,12 +170,107 @@ public final class EngineeringValidator {
   // ═══════════════════════════════════════════════════════════════════════════
 
   /**
-   * Checks compressor-specific parameters.
+   * Checks every compressor in a result.
+   *
+   * <p>
+   * Process results hold one record per unit with a type, a name and values with the unit in the field name. Only
+   * records of compressors are checked, one by one. A result without typed records is read as one compressor; its power
+   * is used only when the caller says that the result describes a compressor, because an untyped power can belong to a
+   * pump and be in W.
+   * </p>
    *
    * @param results the results JSON
+   * @param compressorContext true when the caller validates a compressor result
    * @param findings the findings list
    */
-  private static void checkCompressorRules(JsonObject results, List<ValidationFinding> findings) {
+  private static void checkCompressors(JsonObject results, boolean compressorContext,
+      List<ValidationFinding> findings) {
+    Map<String, List<JsonObject>> units = new LinkedHashMap<String, List<JsonObject>>();
+    boolean typedResult = collectCompressors(results, units);
+    if (units.isEmpty() && (compressorContext || !typedResult)) {
+      checkCompressorRules(Collections.singletonList(results), "Compressor", compressorContext, findings);
+      return;
+    }
+    for (Map.Entry<String, List<JsonObject>> unit : units.entrySet()) {
+      checkCompressorRules(unit.getValue(), "Compressor '" + unit.getKey() + "'", true, findings);
+    }
+  }
+
+  /**
+   * Collects the records of all compressors in a result tree. One compressor can have several records, for example in
+   * the design report and in the utilization snapshot.
+   *
+   * @param element JSON element to search
+   * @param units compressor name to records, extended in place
+   * @return true if the tree holds a named record with an equipment type, of any type
+   */
+  private static boolean collectCompressors(JsonElement element, Map<String, List<JsonObject>> units) {
+    boolean typed = false;
+    if (element.isJsonArray()) {
+      for (JsonElement entry : element.getAsJsonArray()) {
+        typed |= collectCompressors(entry, units);
+      }
+    } else if (element.isJsonObject()) {
+      JsonObject object = element.getAsJsonObject();
+      String type = text(object, "type", "equipmentType");
+      String name = text(object, "name", "equipmentName");
+      if (type != null && name != null) {
+        if (type.endsWith("Compressor")) {
+          units.computeIfAbsent(name, key -> new ArrayList<JsonObject>()).add(object);
+        }
+        return true;
+      }
+      for (Map.Entry<String, JsonElement> entry : object.entrySet()) {
+        typed |= collectCompressors(entry.getValue(), units);
+      }
+    }
+    return typed;
+  }
+
+  /**
+   * Reads the first available text field.
+   *
+   * @param object JSON object
+   * @param fieldNames accepted field names in order of preference
+   * @return field value, or null when none of the fields holds text
+   */
+  private static String text(JsonObject object, String... fieldNames) {
+    for (String fieldName : fieldNames) {
+      JsonElement value = object.get(fieldName);
+      if (value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()) {
+        return value.getAsString();
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Finds a numeric field in the first record that has it.
+   *
+   * @param records records of one unit
+   * @param fieldName field name
+   * @return value, or null when no record has the field
+   */
+  private static Double findNumericValue(List<JsonObject> records, String fieldName) {
+    for (JsonObject record : records) {
+      Double value = findNumericValue(record, fieldName);
+      if (value != null) {
+        return value;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Checks the parameters of one compressor.
+   *
+   * @param results records that describe the compressor
+   * @param label compressor designation for the messages
+   * @param checkPower true when the power in the records belongs to the compressor
+   * @param findings the findings list
+   */
+  private static void checkCompressorRules(List<JsonObject> results, String label, boolean checkPower,
+      List<ValidationFinding> findings) {
     Double efficiency = findNumericValue(results, "polytropicEfficiency");
     if (efficiency == null) {
       efficiency = findNumericValue(results, "isentropicEfficiency");
@@ -181,12 +278,12 @@ public final class EngineeringValidator {
     if (efficiency != null) {
       if (efficiency < 0.5) {
         findings.add(new ValidationFinding("LOW_EFFICIENCY", Severity.WARNING,
-            "Compressor efficiency " + String.format("%.1f%%", efficiency * 100) + " is unusually low",
+            label + " efficiency " + String.format("%.1f%%", efficiency * 100) + " is unusually low",
             "Typical polytropic efficiency: 75-88%. Check efficiency input."));
       }
       if (efficiency > 0.95) {
         findings.add(new ValidationFinding("HIGH_EFFICIENCY", Severity.WARNING,
-            "Compressor efficiency " + String.format("%.1f%%", efficiency * 100) + " exceeds practical limits",
+            label + " efficiency " + String.format("%.1f%%", efficiency * 100) + " exceeds practical limits",
             "Maximum practical efficiency is ~92% for centrifugal, ~88% for reciprocating"));
       }
     }
@@ -194,15 +291,19 @@ public final class EngineeringValidator {
     Double compressionRatio = findNumericValue(results, "compressionRatio");
     if (compressionRatio != null && compressionRatio > 4.5) {
       findings.add(new ValidationFinding("HIGH_COMPRESSION_RATIO", Severity.WARNING,
-          "Compression ratio " + String.format("%.2f", compressionRatio)
+          label + " compression ratio " + String.format("%.2f", compressionRatio)
               + " exceeds typical single-stage limit (3.5-4.5)",
           "Consider multi-stage compression with intercooling per API 617"));
     }
 
-    Double power = findNumericValue(results, "power");
+    Double power = checkPower ? findNumericValue(results, "power_kW") : null;
+    if (power == null && checkPower) {
+      // Compressor results without a unit in the field name report shaft power in kW.
+      power = findNumericValue(results, "power");
+    }
     if (power != null && power > 50000.0) {
       findings.add(new ValidationFinding("HIGH_POWER", Severity.INFO,
-          "Compressor power " + String.format("%.0f", power) + " kW — verify driver selection",
+          label + " power " + String.format("%.0f", power) + " kW — verify driver selection",
           "Consider gas turbine or electric motor driver per available power"));
     }
   }
@@ -214,7 +315,7 @@ public final class EngineeringValidator {
    * @param findings findings list
    */
   private static void checkCompressorDesign(JsonObject eq, List<ValidationFinding> findings) {
-    checkCompressorRules(eq, findings);
+    checkCompressorRules(Collections.singletonList(eq), "Compressor", true, findings);
 
     Double suctionPressure = findNumericValue(eq, "inletPressure");
     Double dischargePressure = findNumericValue(eq, "outletPressure");

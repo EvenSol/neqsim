@@ -441,6 +441,9 @@ public class JsonProcessBuilder {
       if (!pendingCharts.isEmpty()) {
         generateScreeningCharts(process, root, ran);
       }
+      if (ran) {
+        warnAboutMissedLiquidPhases(process);
+      }
       for (StreamTransition transition : transitions) {
         String problem = transition.getMappingError();
         if (problem != null) {
@@ -462,6 +465,39 @@ public class JsonProcessBuilder {
     }
 
     return SimulationResult.success(process, null, warnings, metadata);
+  }
+
+  /**
+   * Warn when a three-phase separator splits off a third phase that its feed was not checked for. The separator always
+   * searches for a second liquid. A feed flashed without {@code multiPhaseCheck} reports the enthalpy of two phases, so
+   * the energy balance over the separator is open.
+   *
+   * @param process process after a run
+   */
+  private void warnAboutMissedLiquidPhases(ProcessSystem process) {
+    for (ProcessEquipmentInterface unit : process.getUnitOperations()) {
+      if (!(unit instanceof ThreePhaseSeparator) || unit.getThermoSystem() == null
+          || unit.getThermoSystem().getNumberOfPhases() < 3) {
+        continue;
+      }
+      boolean unchecked = false;
+      double feedEnthalpy = 0.0;
+      for (StreamInterface inlet : unit.getInletStreams()) {
+        unchecked |= !inlet.getThermoSystem().doMultiPhaseCheck();
+        feedEnthalpy += inlet.getThermoSystem().getEnthalpy();
+      }
+      if (!unchecked) {
+        continue;
+      }
+      double productEnthalpy = 0.0;
+      for (StreamInterface outlet : unit.getOutletStreams()) {
+        productEnthalpy += outlet.getThermoSystem().getEnthalpy();
+      }
+      warnings.add("ThreePhaseSeparator '" + unit.getName() + "' found gas, oil and aqueous phases in a feed that was "
+          + "flashed without multiPhaseCheck. The energy balance over the separator is open by "
+          + String.format(java.util.Locale.ROOT, "%.3g", (productEnthalpy - feedEnthalpy) / 1000.0)
+          + " kW, including any heat input. Set \"multiPhaseCheck\": true in the fluid definition.");
+    }
   }
 
   /**

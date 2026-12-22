@@ -44,6 +44,32 @@ import neqsim.thermo.system.SystemSrkEos;
  * @author Even Solbraa
  */
 class JsonProcessBuilderTest {
+  /** A wet feed flashed as two phases leaves an energy gap over a three-phase separator, which must be reported. */
+  @Test
+  void warnsAboutThreePhaseSeparatorFeedWithoutMultiPhaseCheck() {
+    for (boolean check : new boolean[] {false, true}) {
+      SimulationResult result = ProcessSystem.fromJsonAndRun(
+          "{\"fluid\":{\"model\":\"CPA\",\"temperature\":333.15,\"pressure\":70,\"mixingRule\":10,\"multiPhaseCheck\":" + check
+              + ",\"components\":{\"methane\":0.70,\"propane\":0.10,\"nC10\":0.17,\"water\":0.03}},\"process\":["
+              + "{\"type\":\"Stream\",\"name\":\"feed\",\"properties\":{\"flowRate\":[100000,\"kg/hr\"]}},"
+              + "{\"type\":\"ThreePhaseSeparator\",\"name\":\"sep\",\"inlet\":\"feed\"}]}");
+      ProcessSystem process = result.getProcessSystem();
+      double gap = -((Stream) process.getUnit("feed")).getThermoSystem().getEnthalpy();
+      for (StreamInterface outlet : process.getUnit("sep").getOutletStreams()) {
+        gap += outlet.getThermoSystem().getEnthalpy();
+      }
+      String warnings = String.valueOf(result.getWarnings());
+      if (check) {
+        assertEquals(0.0, gap, 100.0);
+        assertFalse(warnings.contains("multiPhaseCheck"), warnings);
+      } else {
+        assertTrue(gap < -5.0e5, "gap " + gap + " W");
+        assertTrue(warnings.contains("'sep'") && warnings.contains("multiPhaseCheck"), warnings);
+        assertTrue(warnings.contains(String.format(java.util.Locale.ROOT, "%.3g kW", gap / 1000.0)), warnings);
+      }
+    }
+  }
+
 
   private static String embeddedE300Deck() {
     return "METRIC\n\nNCOMPS\n3 /\n\nEOS\nPR /\nPRLKCORR\n\n" + "CNAMES\nC1\nOilPseudo*\nC7plus /\n\n"

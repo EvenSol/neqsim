@@ -79,7 +79,7 @@ Every extraction must produce JSON matching this format:
 | `fluid.temperature` | number | Yes | Temperature in **Kelvin** |
 | `fluid.pressure` | number | Yes | Pressure in **bara** |
 | `fluid.mixingRule` | string | Yes | Usually `"classic"` for SRK/PR, `"CLASSIC_TX_CPA"` for CPA |
-| `fluid.multiPhaseCheck` | boolean | No | Set `true` for water+HC or 3-phase systems |
+| `fluid.multiPhaseCheck` | boolean | No | Set `true` for water+HC or 3-phase systems. Without it a wet feed to a `ThreePhaseSeparator` gives an open energy balance and a build warning |
 | `fluid.components` | object | Yes | Component name → mole fraction (must sum to ~1.0) |
 | `process[].type` | string | Yes | Equipment type from the Equipment Type Table below |
 | `process[].name` | string | Yes | Unique equipment tag / display name |

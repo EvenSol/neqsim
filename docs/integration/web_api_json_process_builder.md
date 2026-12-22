@@ -87,7 +87,7 @@ A JSON process definition has three top-level sections:
 | `temperature` | number | `288.15` | Temperature in Kelvin |
 | `pressure` | number | `1.01325` | Pressure in bara |
 | `mixingRule` | string | `"classic"` | Mixing rule name |
-| `multiPhaseCheck` | boolean | `false` | Enable multi-phase detection |
+| `multiPhaseCheck` | boolean | `false` | Look for a second liquid phase in every flash. Set it to `true` for a feed with water that enters a `ThreePhaseSeparator`. The separator always looks for three phases, so without the check the feed enthalpy belongs to two phases and the energy balance over the separator is open. The result then holds a warning with the size of the gap. The check makes the solve slower |
 | `components` | object | — | Map of component name to mole fraction |
 
 ### Multiple Named Fluids

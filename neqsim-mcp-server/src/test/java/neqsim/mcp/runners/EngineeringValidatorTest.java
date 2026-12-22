@@ -44,6 +44,51 @@ class EngineeringValidatorTest {
     assertTrue(obj.has("verdict"));
   }
 
+  /** A pump report holds its power in W under the name "power". It must not be read as compressor power in kW. */
+  @Test
+  void pumpPowerInWattIsNotReportedAsCompressorPower() {
+    String process = "{\"report\":{\"export pump\":{\"power\":152847.0},\"K-100\":{\"power\":8800.0}},"
+        + "\"utilizationSnapshot\":{\"units\":[{\"name\":\"export pump\",\"type\":\"Pump\",\"power_kW\":152.847},"
+        + "{\"name\":\"K-100\",\"type\":\"Compressor\",\"power_kW\":8800.0}]}}";
+    JsonObject obj = JsonParser.parseString(EngineeringValidator.validate(process, "process")).getAsJsonObject();
+    assertEquals(0, obj.getAsJsonArray("findings").size(), obj::toString);
+
+    JsonObject pumpOnly = JsonParser
+        .parseString(EngineeringValidator.validate("{\"report\":{\"export pump\":{\"power\":152847.0}}}", "process"))
+        .getAsJsonObject();
+    assertEquals(0, pumpOnly.getAsJsonArray("findings").size(), pumpOnly::toString);
+  }
+
+  /** Every compressor is checked on its own, once, and the message names it. */
+  @Test
+  void compressorChecksArePerUnit() {
+    String process = "{\"designReport\":{\"equipment\":["
+        + "{\"name\":\"K-100\",\"type\":\"Compressor\",\"sizingData\":{\"polytropicEfficiency\":0.76}},"
+        + "{\"name\":\"K-200\",\"type\":\"Compressor\",\"sizingData\":{\"polytropicEfficiency\":0.40}}]},"
+        + "\"utilizationSnapshot\":{\"units\":["
+        + "{\"name\":\"P-100\",\"type\":\"Pump\",\"power_kW\":150.0,\"isentropicEfficiency\":1.0},"
+        + "{\"name\":\"K-100\",\"type\":\"Compressor\",\"power_kW\":61000.0},"
+        + "{\"name\":\"K-200\",\"type\":\"Compressor\",\"power_kW\":900.0}]}}";
+    JsonObject obj = JsonParser.parseString(EngineeringValidator.validate(process, "process")).getAsJsonObject();
+    assertEquals(2, obj.getAsJsonArray("findings").size(), obj::toString);
+    JsonObject power = obj.getAsJsonArray("findings").get(0).getAsJsonObject();
+    JsonObject efficiency = obj.getAsJsonArray("findings").get(1).getAsJsonObject();
+    assertEquals("HIGH_POWER", power.get("code").getAsString());
+    assertTrue(power.get("message").getAsString().contains("'K-100' power 61000 kW"), power::toString);
+    assertEquals("LOW_EFFICIENCY", efficiency.get("code").getAsString());
+    assertTrue(efficiency.get("message").getAsString().contains("'K-200'"), efficiency::toString);
+  }
+
+  /** A single compressor result keeps its power check in kW. */
+  @Test
+  void singleCompressorPowerIsStillChecked() {
+    for (String field : new String[] {"power", "power_kW"}) {
+      String json = "{\"" + field + "\":61000.0}";
+      assertTrue(EngineeringValidator.validateEquipment(json, "compressor").contains("HIGH_POWER"), field);
+      assertTrue(EngineeringValidator.validate(json, "compressor").contains("HIGH_POWER"), field);
+    }
+  }
+
   @Test
   void testInvalidJson() {
     String result = EngineeringValidator.validate("not json", "general");

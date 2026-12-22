@@ -350,26 +350,30 @@ public class SysNewtonRhapsonTPflash implements java.io.Serializable {
   }
 
   /**
-   * Check whether a step gives a negative component amount in one of the phases. Such an amount cannot be stored as a
-   * composition: it is replaced by a trace value, the material balance is lost and the next step can look converged.
+   * Check whether a step gives a negative component amount while both phases remain present. Such an amount cannot be
+   * stored as a composition: it is replaced by a trace value, the material balance is lost and the next step can look
+   * converged. A step that also takes the phase fraction out of its interval is a vanishing phase, which the caller
+   * detects and handles.
    *
    * @param alpha step length applied to the Newton direction
-   * @return true if a component amount in the first phase becomes negative or larger than its feed amount
+   * @return true if both phases remain, but a component amount in one of them becomes negative
    */
-  private boolean leavesPhysicalDomain(double alpha) {
+  private boolean losesComponentMaterial(double alpha) {
+    double betaTrial = 0.0;
+    boolean negativeAmount = false;
     for (int i = 0; i < numberOfComponents; i++) {
       double amount = uVector[i] - alpha * dxVector.get(i, 0);
-      if (z[i] > 0.0 && !(amount >= 0.0 && amount <= z[i])) {
-        return true;
-      }
+      betaTrial += amount;
+      negativeAmount |= z[i] > 0.0 && !(amount >= 0.0 && amount <= z[i]);
     }
-    return false;
+    return negativeAmount && betaTrial > 0.0 && betaTrial < 1.0;
   }
 
   /**
    * Reports whether the line search restored the previous iterate. Direct VLE seeds and constrained active sets require
    * an accepted trial. The ordinary path discards an unaccepted step if it is longer than the feasible composition
-   * interval or gives a negative component amount. After a discard the caller should take a successive substitution step.
+   * interval or gives a negative component amount in a split with two phases. After a discard the caller should take a
+   * successive substitution step.
    *
    * @return true if the last Newton step was discarded
    */
@@ -552,7 +556,7 @@ public class SysNewtonRhapsonTPflash implements java.io.Serializable {
       init();
       return 0.0;
     }
-    if (!accepted && (requireDescent || exceedsFeasibleInterval(alpha) || leavesPhysicalDomain(alpha))) {
+    if (!accepted && (requireDescent || exceedsFeasibleInterval(alpha) || losesComponentMaterial(alpha))) {
       // Preserve the feasible split instead of taking the untested next half-step.
       // Restore its K-values and fugacities before the caller continues by successive substitution.
       lastStepDiscarded = true;

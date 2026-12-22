@@ -171,7 +171,8 @@ temperature to zero or below is limited to a 10 K rise before the next
 equilibrium calculation. The existing stall tolerance and the optional
 single-residual criterion still apply. A non-finite residual or exhaustion
 of the iteration budget outside the accepted tolerance raises
-`PHflash.ConvergenceException` (an `IllegalStateException`). A failed
+`PHflash.ConvergenceException` (an `IllegalStateException`). The message gives
+the last trial temperature, the pressure and the phase fractions. A failed
 iteration can modify the fluid. Restore the inlet before a fresh calculation.
 
 The simple TEG absorber can retry a rejected two-phase PH calculation from

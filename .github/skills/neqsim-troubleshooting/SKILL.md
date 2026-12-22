@@ -1,7 +1,7 @@
 ---
 name: neqsim-troubleshooting
 description: "Troubleshoot oil and gas process operating problems and NeqSim simulation failures. Route measured plant disturbances to the root-cause agent. USE WHEN: a simulation fails to converge, produces unexpected results, throws exceptions, or gives zero/NaN values. Covers flash non-convergence, recycle divergence, equipment errors, phase identification issues, and numerical problems."
-last_verified: "2026-12-12"
+last_verified: "2026-12-23"
 ---
 
 # NeqSim Troubleshooting Playbook
@@ -147,6 +147,17 @@ compressor power or a non-finite separator duty downstream.
 ### Feed rebuilt from `getz()` / `getMolarMass()` is silently wrong
 
 `getPhase(0).getComponent(i).getz()` and `getMolarMass()` return 0 on a freshly built system until `init(0)` (or a flash) has run. Rebuilding a wellstream from them (mass flow / molar mass, `z * n`, `setMolarComposition`) then gives a divide-by-zero or, worse, a feed whose only non-zero entry is the water you added by hand: the pipe runs, converges and shows a plausible hydrostatic head, but velocities are 3-5x too low and friction is an order of magnitude small. Call `fluid.init(0)` before reading `z` or `M`, assert `sum(z) == 1`, and add a feed check: stream mass flow equals the target and `v = m/(rho A)` matches the pipe-model velocity. A Colebrook-White check on a single-phase liquid line against `PipeBeggsAndBrills` catches it in one run.
+
+## Isolated Flash Outliers and PH Flash Failures for Oil, Gas and Water
+
+**Symptom:** One pressure or temperature in a scan gives a different phase split than both neighbours, or
+`PHflash did not converge` with a relative residual between 1e-6 and 1e-2. Lift curves show a spike.
+
+| Step | Action | Why It Helps |
+|------|--------|-------------|
+| 1 | Flash both neighbours (0.1 bar or 0.1 K away) and compare phases, densities and `getGibbsEnergy()` | A correct split is continuous. A wrong one has a higher Gibbs energy |
+| 2 | Read the last temperature and phase fractions in the PH failure message, and repeat that point as a `TPflash` | A PH failure can come from an inner TP flash that lost a phase, which gives an enthalpy jump |
+| 3 | On NeqSim 3.32.0 or older, move the point by 0.05 bar or update NeqSim | Live oil with water could lose the gas phase or return a split that is not in equilibrium at isolated points |
 
 ## Wrong JT / Isenthalpic Expansion Temperature
 

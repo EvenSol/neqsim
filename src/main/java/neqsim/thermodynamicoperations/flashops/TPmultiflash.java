@@ -2771,6 +2771,9 @@ public class TPmultiflash extends TPflash {
       } finally {
         VAPOUR_RESTART_ACTIVE.set(Boolean.FALSE);
       }
+      // A vapour found by a stability trial is stored as OIL until the phases are ordered by density.
+      // Order them here as well, or the acceptance checks below reject the vapour they look for.
+      trial.orderByDensity();
       trial.init(1);
       boolean retainsOriginalPhases = true;
       for (int phase = 0; phase < snapshot.numberOfPhases; phase++) {

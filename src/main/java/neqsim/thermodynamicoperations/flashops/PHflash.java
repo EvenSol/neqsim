@@ -281,7 +281,7 @@ public class PHflash extends Flash {
     lastIterationCount = iterations;
     if (!Double.isFinite(error) || (!stalled && !tightlyConverged && Math.abs(error) > 1e-8)) {
       String message = "PHflash did not converge after " + iterations + " iterations: relative enthalpy residual = "
-          + error;
+          + error + describeLastTrial();
       if (Double.isFinite(error) && findsThirdFluidPhase()) {
         message += ". A separate TP flash at the last trial temperature and pressure found gas, oil and aqueous phases."
             + " Enable setMultiPhaseCheck(true) on the feed before the inlet flash and recompute the inlet enthalpy.";
@@ -289,6 +289,21 @@ public class PHflash extends Flash {
       throw new ConvergenceException(message);
     }
     return 1.0 / nyTemp;
+  }
+
+  /**
+   * Describe the state of the last temperature trial, so a failure in a larger model can be located and repeated.
+   *
+   * @return text with temperature, pressure and molar phase fractions
+   */
+  private String describeLastTrial() {
+    StringBuilder text = new StringBuilder(" at the last trial temperature ").append(system.getTemperature())
+        .append(" K, pressure ").append(system.getPressure()).append(" bara, phases");
+    for (int phase = 0; phase < system.getNumberOfPhases(); phase++) {
+      text.append(phase == 0 ? " " : ", ").append(system.getPhase(phase).getType()).append(' ')
+          .append(system.getBeta(phase));
+    }
+    return text.toString();
   }
 
   /**

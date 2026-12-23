@@ -109,7 +109,9 @@ Use `CO2InjectionWellAnalyzer` for comprehensive safety assessment:
 - Steady-state P/T profile in wellbore
 - Phase transition detection during injection
 - Impurity enrichment in gas phase during phase splits
-- Shutdown transient cooling and phase behavior
+- Shut-in phase behavior: `isSafeToOperate()` covers only the flowing well, so always report
+  `shutdown_assessment` and `min_safe_WHP_cold_bara` too
+- Register a limit for every impurity; shut-in gas without a registered limit is not safe
 
 ### 5. Impurity Management
 - Track impurity enrichment factors during phase transitions

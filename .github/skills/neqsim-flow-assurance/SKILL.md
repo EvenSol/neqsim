@@ -2059,6 +2059,9 @@ analyzer.setFormationTemperature(surfaceT_C, bottomholeT_C);
 analyzer.addTrackedComponent("hydrogen", maxMolFracLimit);
 analyzer.runFullAnalysis();
 boolean safe = analyzer.isSafeToOperate();
+// isSafeToOperate(): flowing well, wellhead to bottom. Shutdown is separate: read "status" and "safe" in
+// shutdown_assessment, and min_safe_WHP_cold_bara (null with min_safe_WHP_status when no limit exists)
+// in safe_operating_envelope. Register every impurity: gas without a registered limit is not safe.
 ```
 
 ### Impurity Monitoring

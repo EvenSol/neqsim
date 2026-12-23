@@ -66,20 +66,25 @@ public final class CO2FlowCorrections {
   }
 
   /**
-   * Gets the CO2 mole fraction in the overall fluid. Searches by component name for robustness.
+   * Gets the CO2 mole fraction in the overall fluid. Searches by component name for robustness. The fraction is
+   * calculated from the moles added to the fluid, because the overall composition in the phases is zero until the fluid
+   * has been initialized or flashed.
    *
    * @param system the thermodynamic system
    * @return the CO2 overall mole fraction
    */
   public static double getCO2MoleFraction(SystemInterface system) {
     try {
+      double totalMoles = 0.0;
+      double co2Moles = 0.0;
       for (int i = 0; i < system.getNumberOfComponents(); i++) {
-        String name = system.getPhase(0).getComponent(i).getComponentName();
-        if ("CO2".equals(name)) {
-          return system.getPhase(0).getComponent(i).getz();
+        double moles = system.getPhase(0).getComponent(i).getNumberOfmoles();
+        totalMoles += moles;
+        if ("CO2".equals(system.getPhase(0).getComponent(i).getComponentName())) {
+          co2Moles += moles;
         }
       }
-      return 0.0;
+      return totalMoles > 0.0 ? co2Moles / totalMoles : 0.0;
     } catch (Exception e) {
       return 0.0;
     }

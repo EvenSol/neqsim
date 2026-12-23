@@ -66,33 +66,73 @@ Map<String, Object> designCase = (Map<String, Object>) results.get("design_case"
 Map<String, Object> alarms = (Map<String, Object>) designCase.get("alarm_results");
 ```
 
-`isSafeToOperate()` is a **design-outlet screening result**: it requires one phase,
-no exceeded registered gas-phase impurity alarm, and an evaluable reading for
-every registered component. It returns `false` before analysis, after a
-configuration change until analysis is rerun, or when a registered component is
-missing or its reading is unavailable. A positive result does not establish
-well integrity, including casing and cement condition, or shutdown safety.
-The separate cold-pressure `safe_operating_envelope` scan does not determine this
-design-outlet verdict. Thresholds are mole fractions, with `0` disabling an
-alarm as in `ImpurityMonitor`; an absent gas phase has no applicable gas alarm.
+`isSafeToOperate()` is a **screening result for the flowing design case, along the
+whole well**. It requires one phase at every calculated point from the wellhead to the
+bottom, no phase change between the points, no exceeded registered gas-phase impurity
+alarm, and an evaluable reading for every registered component. It returns `false`
+before analysis, after a configuration change until analysis is rerun, or when a
+registered component is missing or its reading is unavailable. A positive result does
+not establish well integrity, including casing and cement condition, and does not cover
+shutdown: read `shutdown_assessment` and `safe_operating_envelope` for the shut-in well.
+Thresholds are mole fractions, with `0` disabling an alarm as in `ImpurityMonitor`; an
+absent gas phase has no applicable gas alarm.
+
+### Lowest Safe Wellhead Pressure
+
+`safe_operating_envelope` gives the lowest wellhead pressure that keeps the shut-in
+fluid in dense phase at the formation temperature of the wellhead. The analyzer lowers
+the pressure from 300 to 5 bara in steps of 1 bar with a TP flash at each step. A step
+where a second phase appears, or where the density drops sharply, is halved until the
+change is located within 0.01 bar. The density is needed for pure CO2, which goes
+directly from liquid to gas and is never two-phase in a TP flash.
+
+| Fluid (SRK) | Temperature | `phase_change_pressure_cold_bara` | `min_safe_WHP_cold_bara` | CO2 vapour pressure (CoolProp) |
+|---|---:|---:|---:|---:|
+| Pure CO2 | 4 °C | 38.9 | 39 | 38.7 |
+| Pure CO2 | 12 °C | 47.6 | 48 | 47.3 |
+| Pure CO2 | 20 °C | 57.6 | 58 | 57.3 |
+| 97 % CO2, 2 % H2, 1 % N2 | 4 °C | 63.7 | 64 | |
+
+`min_safe_WHP_cold_bara` is the calculated pressure rounded up to a whole bar. Add your
+own operating margin. Both pressures are `null` when no limit was found, and
+`min_safe_WHP_status` gives the reason: `no_phase_change_between_5_and_300_bara` (for
+example above the critical temperature), `two_phase_at_300_bara` (for example with free
+water) or `flash_failed`.
+
+### Shut-In Verdict
+
+Each entry in `shutdown_assessment` is a shut-in well with the injected composition and
+the formation temperature at every depth. The pressure down the well comes from the
+density of the fluid itself. Gas segregation after shut-in is not modelled.
+
+| `status` | `safe` | Meaning |
+|---|---|---|
+| `single_phase` | true | One phase in the whole well and no change from dense phase to gas |
+| `gas_within_impurity_limits` | true | Gas is present, and every registered component is within its own limit |
+| `impurity_limit_exceeded` | false | Gas is present, and at least one registered component is above its limit |
+| `gas_without_registered_limit` | false | Gas is present, and there is no limit to judge it by |
+| `not_evaluated` | false | A flash failed, a registered component is missing, or the phase at the wellhead is unknown |
 
 ### Results Map Keys
 
 | Key | Type | Description |
 |-----|------|-------------|
-| `design_case` | Map | Outlet BHP, BHT, phase count, and registered design alarm status |
+| `design_case` | Map | BHP, BHT, phases along the whole well, and registered design alarm status |
 | `phase_boundary_scan` | Map | Two-phase counts and pressure/temperature bounds in the scan |
 | `enrichment_map` | Map | Impurity scan by temperature |
-| `shutdown_assessment` | Map | Approximate shutdown results at sampled pressures |
-| `safe_operating_envelope` | Map | Separate cold-pressure phase and impurity screen |
+| `shutdown_assessment` | Map | Shut-in verdicts at sampled wellhead pressures |
+| `safe_operating_envelope` | Map | Lowest cold wellhead pressure with dense phase, and the impurities in the first gas |
 
 The returned map currently groups the results under `design_case`,
 `phase_boundary_scan`, `enrichment_map`, `shutdown_assessment`, and
 `safe_operating_envelope`. The `design_case` contains `BHP_bara`, `BHT_C`,
-`n_phases`, `flow_regime`, `any_alarm_exceeded`, `alarms_evaluable`, and
-`alarm_results`. For each registered component, `alarm_results` contains
-`threshold_mol_frac`, `gas_mol_frac` (null if unavailable or inapplicable),
-`alarm_exceeded`, and `status` (`within_limit`, `exceeded`, `no_gas_phase`,
+`n_phases` and `flow_regime` at the bottom, and for the whole well
+`wellhead_n_phases`, `max_n_phases`, `max_two_phase_gas_mol_frac`,
+`two_phase_min_depth_m` and `two_phase_max_depth_m` (null without two phases),
+`phase_change_in_well`, `profile_evaluable`, `any_alarm_exceeded`, `alarms_evaluable`,
+and `alarm_results`. For each registered component, `alarm_results` contains
+`threshold_mol_frac`, `gas_mol_frac` (the highest value in the well; null if unavailable
+or inapplicable), `depth_m` where it occurs, `alarm_exceeded`, and `status` (`within_limit`, `exceeded`, `no_gas_phase`,
 `disabled`, `component_missing`, or `unavailable`). A missing component or
 unavailable reading makes `alarms_evaluable` false and the screening verdict
 false. Call `analyzer.isSafeToOperate()` for the verdict; the map does not
@@ -309,8 +349,9 @@ analyzer.addTrackedComponent("hydrogen", 0.04)
 analyzer.runFullAnalysis()
 
 print("Safe:", analyzer.isSafeToOperate())
-results = dict(analyzer.getResults())
-print("Min safe WHP:", results.get("min_safe_WHP_bara"), "bara")
+envelope = analyzer.getResults().get("safe_operating_envelope")
+print("Min safe WHP:", envelope.get("min_safe_WHP_cold_bara"), "bara")  # 59.0
+print("Status:", envelope.get("min_safe_WHP_status"))                   # found
 ```
 
 ---

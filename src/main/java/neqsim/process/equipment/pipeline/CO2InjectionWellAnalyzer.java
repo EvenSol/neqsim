@@ -4,8 +4,11 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import neqsim.process.equipment.stream.Stream;
 import neqsim.process.equipment.stream.StreamInterface;
+import neqsim.thermo.ThermodynamicConstantsInterface;
 import neqsim.thermo.system.SystemInterface;
 import neqsim.thermodynamicoperations.ThermodynamicOperations;
 
@@ -42,6 +45,45 @@ import neqsim.thermodynamicoperations.ThermodynamicOperations;
  * @version 1.0
  */
 public class CO2InjectionWellAnalyzer {
+
+  /** Logger object for class. */
+  private static final Logger logger = LogManager.getLogger(CO2InjectionWellAnalyzer.class);
+
+  /** Number of equally long depth intervals used in the design and shut-in well columns. */
+  private static final int DEPTH_INTERVALS = 20;
+
+  /** Highest pressure in the search for the change from dense phase to gas, in bara. */
+  private static final double PHASE_SEARCH_MAX_PRESSURE = 300.0;
+
+  /** Lowest pressure in the search for the change from dense phase to gas, in bara. */
+  private static final double PHASE_SEARCH_MIN_PRESSURE = 5.0;
+
+  /** Pressure step in the search for the change from dense phase to gas, in bar. */
+  private static final double PHASE_SEARCH_STEP = 1.0;
+
+  /** Pressure accuracy of a located phase change, in bar. */
+  private static final double PHASE_CHANGE_TOLERANCE = 0.01;
+
+  /**
+   * Density ratio across {@link #PHASE_CHANGE_TOLERANCE} that identifies a phase change. A continuous density curve
+   * changes far less than this over 0.01 bar, also close to the critical point.
+   */
+  private static final double PHASE_CHANGE_DENSITY_RATIO = 1.1;
+
+  /** Shut-in status: one phase in the whole well, and no change from dense phase to gas. */
+  private static final String STATUS_SINGLE_PHASE = "single_phase";
+
+  /** Shut-in status: gas is present and every registered impurity is within its limit. */
+  private static final String STATUS_WITHIN_LIMITS = "gas_within_impurity_limits";
+
+  /** Shut-in status: gas is present and at least one impurity is above its limit. */
+  private static final String STATUS_LIMIT_EXCEEDED = "impurity_limit_exceeded";
+
+  /** Shut-in status: gas is present, but no impurity limit has been registered to accept it. */
+  private static final String STATUS_NO_LIMIT = "gas_without_registered_limit";
+
+  /** Shut-in status: the calculation gives no basis for a verdict. */
+  private static final String STATUS_NOT_EVALUATED = "not_evaluated";
 
   /** Well name/tag. */
   private final String name;
@@ -176,12 +218,13 @@ public class CO2InjectionWellAnalyzer {
     Map<String, Object> enrichmentMap = runEnrichmentMap();
     results.put("enrichment_map", enrichmentMap);
 
-    // 4. Shutdown assessment
-    Map<String, Object> shutdownAssessment = runShutdownAssessment();
+    // 4. Shutdown assessment, with the phase change at the coldest point of the shut-in well
+    PhaseChange coldPhaseChange = findPhaseChange(formationTemperatureAt(0.0));
+    Map<String, Object> shutdownAssessment = runShutdownAssessment(coldPhaseChange);
     results.put("shutdown_assessment", shutdownAssessment);
 
     // 5. Safe operating envelope summary
-    Map<String, Object> safeEnvelope = determineSafeEnvelope();
+    Map<String, Object> safeEnvelope = determineSafeEnvelope(coldPhaseChange);
     results.put("safe_operating_envelope", safeEnvelope);
 
     analysisComplete = true;
@@ -208,7 +251,7 @@ public class CO2InjectionWellAnalyzer {
     pipe.setLength(wellDepth);
     pipe.setElevation(-wellDepth); // downward injection
     pipe.setDiameter(tubingID);
-    pipe.setNumberOfIncrements(20);
+    pipe.setNumberOfIncrements(DEPTH_INTERVALS);
 
     // Set formation temperature gradient
     double geothermalGrad = (formationTempBottomC - formationTempTopC) / wellDepth;
@@ -223,53 +266,140 @@ public class CO2InjectionWellAnalyzer {
     result.put("n_phases", outlet.getThermoSystem().getNumberOfPhases());
     result.put("flow_regime", pipe.getFlowRegime().toString());
 
-    // Evaluate the registered limits at the actual design outlet, not at a point in the
-    // independent cold-pressure envelope scan. A missing component makes the verdict unknown.
-    SystemInterface outletFluid = outlet.getThermoSystem();
+    List<FluidState> profile = calculateDesignProfile(pipe);
+    addPhaseSummary(result, profile, pipe);
+    addDesignAlarms(result, profile);
+    return result;
+  }
+
+  /**
+   * Calculates the fluid state at every calculated point of the flowing well, from the wellhead to the bottom.
+   *
+   * @param pipe the solved wellbore
+   * @return the states in flow order; a point that could not be calculated is marked as not evaluated
+   */
+  private List<FluidState> calculateDesignProfile(PipeBeggsAndBrills pipe) {
+    double[] pressures = pipe.getPressureProfile();
+    double[] temperatures = pipe.getTemperatureProfile();
+    int points = Math.min(pressures.length, temperatures.length);
+    List<FluidState> profile = new ArrayList<>();
+    for (int i = 0; i < points; i++) {
+      double depth = points > 1 ? wellDepth * i / (points - 1) : 0.0;
+      profile.add(flashAt(pressures[i], temperatures[i], depth));
+    }
+    return profile;
+  }
+
+  /**
+   * Adds the phase results for the whole flowing well. Points with one phase can still have a phase change between
+   * them: a pure fluid goes directly from gas to liquid. Such a change is found from the density, see
+   * {@link #changesPhaseBetween(FluidState, FluidState)}.
+   *
+   * @param result the design case results to extend
+   * @param profile the fluid states from the wellhead to the bottom
+   * @param pipe the solved wellbore, whose flow regimes show two-phase flow of a pure fluid at its boiling point
+   */
+  private void addPhaseSummary(Map<String, Object> result, List<FluidState> profile, PipeBeggsAndBrills pipe) {
+    int maxPhases = 0;
+    double maxGasFraction = 0.0;
+    boolean evaluable = !profile.isEmpty();
+    boolean phaseChange = false;
+    List<Double> twoPhaseDepths = new ArrayList<>();
+    for (int i = 0; i < profile.size(); i++) {
+      FluidState state = profile.get(i);
+      if (!state.evaluated) {
+        evaluable = false;
+        continue;
+      }
+      maxPhases = Math.max(maxPhases, state.numberOfPhases);
+      if (state.numberOfPhases > 1) {
+        twoPhaseDepths.add(state.depth);
+        if (state.hasGasPhase()) {
+          maxGasFraction = Math.max(maxGasFraction, state.fluid.getPhase("gas").getBeta());
+        }
+      }
+      phaseChange |= i > 0 && changesPhaseBetween(profile.get(i - 1), state);
+    }
+    boolean multiphaseFlow = false;
+    for (PipeBeggsAndBrills.FlowRegime regime : pipe.getFlowRegimeProfileList()) {
+      multiphaseFlow |= regime != PipeBeggsAndBrills.FlowRegime.SINGLE_PHASE;
+    }
+    result.put("wellhead_n_phases", profile.isEmpty() ? 0 : profile.get(0).numberOfPhases);
+    result.put("max_n_phases", maxPhases);
+    result.put("max_two_phase_gas_mol_frac", maxGasFraction);
+    result.put("two_phase_min_depth_m", twoPhaseDepths.isEmpty() ? null : twoPhaseDepths.get(0));
+    result.put("two_phase_max_depth_m",
+        twoPhaseDepths.isEmpty() ? null : twoPhaseDepths.get(twoPhaseDepths.size() - 1));
+    result.put("phase_change_in_well", phaseChange || multiphaseFlow || maxPhases > 1);
+    result.put("profile_evaluable", evaluable);
+  }
+
+  /**
+   * Compares each registered component with its limit, using the highest gas phase fraction anywhere in the flowing
+   * well. A missing component or a failed point makes the verdict unknown.
+   *
+   * @param result the design case results to extend
+   * @param profile the fluid states from the wellhead to the bottom
+   */
+  private void addDesignAlarms(Map<String, Object> result, List<FluidState> profile) {
     Map<String, Object> alarms = new LinkedHashMap<>();
     boolean anyAlarmExceeded = false;
     boolean alarmsEvaluable = true;
     for (Map.Entry<String, Double> entry : alarmThresholds.entrySet()) {
-      String component = entry.getKey();
+      GasReading reading = highestGasReading(entry.getKey(), profile);
       double threshold = entry.getValue();
-      Map<String, Object> alarm = new LinkedHashMap<>();
-      alarm.put("threshold_mol_frac", threshold);
-      alarm.put("gas_mol_frac", null);
-      alarm.put("alarm_exceeded", false);
       String status;
-      try {
-        if (!outletFluid.hasComponent(component)) {
-          status = "component_missing";
-          alarmsEvaluable = false;
-        } else if (threshold <= 0.0) {
-          status = "disabled";
-        } else if (!outletFluid.hasPhaseType("gas")) {
-          status = "no_gas_phase";
-        } else {
-          double gasFraction = outletFluid.getPhase("gas").getComponent(component).getx();
-          alarm.put("gas_mol_frac", gasFraction);
-          if (!Double.isFinite(gasFraction) || !Double.isFinite(threshold)) {
-            status = "unavailable";
-            alarmsEvaluable = false;
-          } else {
-            boolean exceeded = gasFraction > threshold;
-            alarm.put("alarm_exceeded", exceeded);
-            anyAlarmExceeded |= exceeded;
-            status = exceeded ? "exceeded" : "within_limit";
-          }
-        }
-      } catch (RuntimeException e) {
+      if (!fluid.hasComponent(entry.getKey())) {
+        status = "component_missing";
+        alarmsEvaluable = false;
+      } else if (threshold <= 0.0) {
+        status = "disabled";
+      } else if (!reading.evaluated || !Double.isFinite(threshold)) {
         status = "unavailable";
         alarmsEvaluable = false;
+      } else if (reading.moleFraction == null) {
+        status = "no_gas_phase";
+      } else {
+        status = reading.moleFraction > threshold ? "exceeded" : "within_limit";
       }
+      boolean compared = "exceeded".equals(status) || "within_limit".equals(status);
+      Map<String, Object> alarm = new LinkedHashMap<>();
+      alarm.put("threshold_mol_frac", threshold);
+      alarm.put("gas_mol_frac", compared ? reading.moleFraction : null);
+      alarm.put("depth_m", compared ? reading.depth : null);
+      alarm.put("alarm_exceeded", "exceeded".equals(status));
       alarm.put("status", status);
-      alarms.put(component, alarm);
+      alarms.put(entry.getKey(), alarm);
+      anyAlarmExceeded |= "exceeded".equals(status);
     }
     result.put("alarm_results", alarms);
     result.put("any_alarm_exceeded", anyAlarmExceeded);
     result.put("alarms_evaluable", alarmsEvaluable);
+  }
 
-    return result;
+  /**
+   * Finds the highest gas phase fraction of a component in a column of fluid states.
+   *
+   * @param component the component name
+   * @param states the fluid states to search
+   * @return the highest reading; not evaluated if a point failed or a reading is not a number
+   */
+  private GasReading highestGasReading(String component, List<FluidState> states) {
+    GasReading highest = new GasReading();
+    for (FluidState state : states) {
+      highest.evaluated &= state.evaluated;
+      if (!state.hasGasPhase() || !state.fluid.hasComponent(component)) {
+        continue;
+      }
+      double fraction = state.fluid.getPhase("gas").getComponent(component).getx();
+      if (!Double.isFinite(fraction)) {
+        highest.evaluated = false;
+      } else if (highest.moleFraction == null || fraction > highest.moleFraction) {
+        highest.moleFraction = fraction;
+        highest.depth = state.depth;
+      }
+    }
+    return highest;
   }
 
   /**
@@ -379,133 +509,308 @@ public class CO2InjectionWellAnalyzer {
   }
 
   /**
-   * Assesses the wellbore safety after shutdown at various trapped pressures.
+   * Assesses the shut-in well at several trapped wellhead pressures. The well has the formation temperature and the
+   * injected composition at every depth.
    *
+   * @param coldPhaseChange the change from dense phase to gas at the formation temperature of the wellhead
    * @return map of shutdown assessment results
    */
-  private Map<String, Object> runShutdownAssessment() {
+  private Map<String, Object> runShutdownAssessment(PhaseChange coldPhaseChange) {
     Map<String, Object> result = new LinkedHashMap<>();
-
-    double seabedTempC = formationTempTopC;
-    double geothermalGrad = (formationTempBottomC - formationTempTopC) / wellDepth;
-
     double[] testWHPs = {90, 80, 70, 60, 55, 50, 45};
     for (double whp : testWHPs) {
-      Map<String, Object> whpResult = new LinkedHashMap<>();
-      boolean hasTwoPhase = false;
-      double maxImpurity = 0;
-      double twoPhaseDepthMax = 0;
-
-      // Check conditions at 20 depth points
-      for (int seg = 0; seg <= 20; seg++) {
-        double depth = seg * wellDepth / 20.0;
-        double tempC = seabedTempC + geothermalGrad * depth;
-
-        SystemInterface testFluid = fluid.clone();
-        // Approximate density for hydrostatic
-        testFluid.setTemperature(273.15 + tempC);
-        testFluid.setPressure(whp + 800.0 * 9.81 * depth / 1.0e5); // rough estimate
-        ThermodynamicOperations ops = new ThermodynamicOperations(testFluid);
-        try {
-          ops.TPflash();
-          if (testFluid.getNumberOfPhases() > 1 && testFluid.hasPhaseType("gas")) {
-            hasTwoPhase = true;
-            twoPhaseDepthMax = depth;
-            for (String comp : trackedComponents) {
-              try {
-                double yi = testFluid.getPhase("gas").getComponent(comp).getx();
-                if (yi > maxImpurity) {
-                  maxImpurity = yi;
-                }
-              } catch (Exception e) {
-                // component not found
-              }
-            }
-          }
-        } catch (Exception e) {
-          // skip
-        }
-      }
-
-      whpResult.put("has_two_phase", hasTwoPhase);
-      whpResult.put("max_impurity_mol_frac", maxImpurity);
-      whpResult.put("two_phase_max_depth_m", twoPhaseDepthMax);
-      whpResult.put("safe", !hasTwoPhase || maxImpurity < 0.01);
-      result.put("WHP_" + (int) whp + "_bara", whpResult);
+      List<FluidState> column = calculateShutInColumn(whp);
+      result.put("WHP_" + (int) whp + "_bara", assessShutInColumn(column, coldPhaseChange));
     }
     return result;
   }
 
   /**
-   * Determines the safe operating envelope: minimum WHP to avoid two-phase conditions.
+   * Calculates the shut-in column from the wellhead down. The weight of the fluid gives the pressure: over each
+   * interval the pressure rises by the mean density of its two ends times gravity and height (Heun's method, one
+   * predictor and one corrector step). The density comes from the fluid itself, because a column with gas is much
+   * lighter than one with liquid CO2.
    *
-   * @return map with safe envelope parameters
+   * @param wellheadShutInPressure trapped wellhead pressure in bara
+   * @return the fluid states from the wellhead to the bottom; ends at the first point that could not be calculated
    */
-  private Map<String, Object> determineSafeEnvelope() {
-    Map<String, Object> result = new LinkedHashMap<>();
+  private List<FluidState> calculateShutInColumn(double wellheadShutInPressure) {
+    List<FluidState> column = new ArrayList<>();
+    double interval = wellDepth / DEPTH_INTERVALS;
+    double barPerDensity = ThermodynamicConstantsInterface.gravity * interval / 1.0e5;
+    FluidState current = flashAt(wellheadShutInPressure, formationTemperatureAt(0.0), 0.0);
+    column.add(current);
+    for (int i = 1; i <= DEPTH_INTERVALS && current.evaluated; i++) {
+      double depth = i * interval;
+      double temperature = formationTemperatureAt(depth);
+      double upperDensity = current.getMassDensity();
+      FluidState predicted = flashAt(current.pressure + upperDensity * barPerDensity, temperature, depth);
+      if (predicted.evaluated) {
+        double meanDensity = 0.5 * (upperDensity + predicted.getMassDensity());
+        current = flashAt(current.pressure + meanDensity * barPerDensity, temperature, depth);
+      } else {
+        current = predicted;
+      }
+      column.add(current);
+    }
+    return column;
+  }
 
-    // Find minimum WHP at seabed temperature
-    double seabedTempC = formationTempTopC;
-    double safeMinWHP = 0;
-
-    for (double whp = 100; whp >= 20; whp -= 1) {
-      SystemInterface testFluid = fluid.clone();
-      testFluid.setTemperature(273.15 + seabedTempC);
-      testFluid.setPressure(whp);
-      ThermodynamicOperations ops = new ThermodynamicOperations(testFluid);
-      try {
-        ops.TPflash();
-        if (testFluid.getNumberOfPhases() > 1) {
-          safeMinWHP = whp + 1;
-          break;
-        }
-      } catch (Exception e) {
-        // skip
+  /**
+   * Gives the verdict for one shut-in column. Gas is present when a point has a gas phase next to a liquid, when the
+   * wellhead pressure is below the change from dense phase to gas, or when the fluid changes phase between two depths.
+   * Gas is accepted only when at least one impurity limit is registered and all of them are met. Above the critical
+   * temperature there is no phase change, so a thin supercritical fluid counts as one phase and not as gas.
+   *
+   * @param column the fluid states from the wellhead to the bottom
+   * @param coldPhaseChange the change from dense phase to gas at the formation temperature of the wellhead
+   * @return map with the phase results, the highest registered impurity fraction in the gas, the verdict and its status
+   */
+  private Map<String, Object> assessShutInColumn(List<FluidState> column, PhaseChange coldPhaseChange) {
+    FluidState wellhead = column.get(0);
+    boolean evaluated = !coldPhaseChange.unknown;
+    boolean hasTwoPhase = false;
+    double twoPhaseDepthMax = 0;
+    boolean gasAtWellhead = coldPhaseChange.isFound() && wellhead.pressure < coldPhaseChange.densePressure;
+    boolean phaseChange = false;
+    List<FluidState> gasStates = new ArrayList<>();
+    for (int i = 0; i < column.size(); i++) {
+      FluidState state = column.get(i);
+      evaluated &= state.evaluated;
+      boolean twoPhase = state.numberOfPhases > 1 && state.hasGasPhase();
+      if (twoPhase) {
+        hasTwoPhase = true;
+        twoPhaseDepthMax = state.depth;
+      }
+      if (i > 0) {
+        phaseChange |= changesPhaseBetween(column.get(i - 1), state);
+      }
+      if (twoPhase || (gasAtWellhead && !phaseChange)) {
+        gasStates.add(state);
       }
     }
+    boolean hasGas = hasTwoPhase || gasAtWellhead || phaseChange;
+    double maxImpurity = 0;
+    for (String component : trackedComponents) {
+      Double fraction = highestGasReading(component, gasStates).moleFraction;
+      maxImpurity = fraction == null ? maxImpurity : Math.max(maxImpurity, fraction);
+    }
+    String status = shutInStatus(evaluated, hasGas, gasStates);
 
-    result.put("min_safe_WHP_cold_bara", safeMinWHP);
-    result.put("seabed_temp_C", seabedTempC);
+    Map<String, Object> result = new LinkedHashMap<>();
+    result.put("has_two_phase", hasTwoPhase);
+    result.put("has_gas", hasGas);
+    result.put("max_impurity_mol_frac", maxImpurity);
+    result.put("two_phase_max_depth_m", twoPhaseDepthMax);
+    FluidState bottom = column.get(column.size() - 1);
+    result.put("BHP_bara", bottom.evaluated ? bottom.pressure : null);
+    result.put("status", status);
+    result.put("safe", STATUS_SINGLE_PHASE.equals(status) || STATUS_WITHIN_LIMITS.equals(status));
+    return result;
+  }
+
+  /**
+   * Compares the gas in a shut-in column with the registered impurity limits. A limit of zero or less is disabled, as
+   * in the design case, and does not accept gas.
+   *
+   * @param evaluated whether every point was calculated and the phase of the wellhead fluid is known
+   * @param hasGas whether gas is present in the column
+   * @param gasStates the fluid states with gas
+   * @return the status text
+   */
+  private String shutInStatus(boolean evaluated, boolean hasGas, List<FluidState> gasStates) {
+    if (!evaluated) {
+      return STATUS_NOT_EVALUATED;
+    }
+    if (!hasGas) {
+      return STATUS_SINGLE_PHASE;
+    }
+    int limitsCompared = 0;
+    boolean allReadingsAvailable = true;
+    for (Map.Entry<String, Double> entry : alarmThresholds.entrySet()) {
+      double threshold = entry.getValue();
+      if (threshold <= 0.0) {
+        continue;
+      }
+      GasReading reading = highestGasReading(entry.getKey(), gasStates);
+      if (!reading.evaluated || reading.moleFraction == null || !Double.isFinite(threshold)) {
+        allReadingsAvailable = false;
+      } else if (reading.moleFraction > threshold) {
+        return STATUS_LIMIT_EXCEEDED;
+      }
+      limitsCompared++;
+    }
+    if (limitsCompared == 0) {
+      return STATUS_NO_LIMIT;
+    }
+    return allReadingsAvailable ? STATUS_WITHIN_LIMITS : STATUS_NOT_EVALUATED;
+  }
+
+  /**
+   * Determines the lowest wellhead pressure that keeps the cold shut-in fluid in dense phase.
+   *
+   * @param coldPhaseChange the change from dense phase to gas at the formation temperature of the wellhead
+   * @return map with safe envelope parameters; the pressures are null, with a reason, when no limit was found
+   */
+  private Map<String, Object> determineSafeEnvelope(PhaseChange coldPhaseChange) {
+    Map<String, Object> result = new LinkedHashMap<>();
+    boolean found = coldPhaseChange.isFound();
+    // Rounded up to a whole bar, so the reported limit is never below the calculated phase change.
+    result.put("min_safe_WHP_cold_bara", found ? Math.ceil(coldPhaseChange.densePressure) : null);
+    result.put("phase_change_pressure_cold_bara", found ? coldPhaseChange.densePressure : null);
+    result.put("min_safe_WHP_status", coldPhaseChange.status);
+    result.put("seabed_temp_C", formationTempTopC);
     result.put("co2_dominated", CO2FlowCorrections.isCO2DominatedFluid(fluid));
 
-    // Check alarms
+    // The first gas that forms has the highest concentration of light impurities.
     boolean anyAlarmExceeded = false;
     Map<String, Object> alarmResults = new LinkedHashMap<>();
-    for (Map.Entry<String, Double> entry : alarmThresholds.entrySet()) {
-      String comp = entry.getKey();
-      double threshold = entry.getValue();
-      // Check worst case (seabed T, lowest safe P)
-      SystemInterface testFluid = fluid.clone();
-      testFluid.setTemperature(273.15 + seabedTempC);
-      testFluid.setPressure(Math.max(20, safeMinWHP - 5));
-      ThermodynamicOperations ops = new ThermodynamicOperations(testFluid);
-      try {
-        ops.TPflash();
-        if (testFluid.getNumberOfPhases() > 1 && testFluid.hasPhaseType("gas")) {
-          double yi = testFluid.getPhase("gas").getComponent(comp).getx();
-          boolean exceeded = yi > threshold;
-          alarmResults.put(comp + "_max_gas_frac", yi);
-          alarmResults.put(comp + "_alarm_exceeded", exceeded);
-          if (exceeded) {
-            anyAlarmExceeded = true;
-          }
+    if (found) {
+      for (Map.Entry<String, Double> entry : alarmThresholds.entrySet()) {
+        FluidState firstGas = coldPhaseChange.gasSide;
+        if (firstGas.hasGasPhase() && firstGas.fluid.hasComponent(entry.getKey())) {
+          double gasFraction = firstGas.fluid.getPhase("gas").getComponent(entry.getKey()).getx();
+          boolean exceeded = entry.getValue() > 0.0 && gasFraction > entry.getValue();
+          alarmResults.put(entry.getKey() + "_max_gas_frac", gasFraction);
+          alarmResults.put(entry.getKey() + "_alarm_exceeded", exceeded);
+          anyAlarmExceeded |= exceeded;
         }
-      } catch (Exception e) {
-        // skip
       }
     }
     result.put("alarm_results", alarmResults);
     result.put("any_alarm_exceeded", anyAlarmExceeded);
-
     return result;
   }
 
   /**
-   * Whether the design outlet is single-phase and all registered gas-phase impurity alarms are evaluable and within
-   * their thresholds. A missing component or unavailable reading fails the screening verdict closed. This does not
-   * qualify casing, cement, or other well integrity.
+   * Finds the pressure where the fluid leaves the dense phase when the pressure falls at constant temperature. The
+   * search goes down from a high pressure in steps. A step where a second phase appears, or where the density drops
+   * sharply, is halved until the change is located. Looking at the density as well as at the number of phases is
+   * necessary because a pure component is never two-phase in a TP flash, and an almost pure one only in a very narrow
+   * pressure range. It also needs no bubble point solver, so it works for every equation of state.
    *
-   * @return true if the design outlet is single-phase with no registered alarm exceeded
+   * @param temperature temperature in Kelvin
+   * @return the phase change, or the reason why none was found
+   */
+  private PhaseChange findPhaseChange(double temperature) {
+    FluidState upper = flashAt(PHASE_SEARCH_MAX_PRESSURE, temperature, 0.0);
+    if (!upper.evaluated) {
+      return PhaseChange.unknown("flash_failed");
+    }
+    if (upper.numberOfPhases > 1) {
+      return PhaseChange.unknown("two_phase_at_" + (int) PHASE_SEARCH_MAX_PRESSURE + "_bara");
+    }
+    int steps = (int) Math.round((PHASE_SEARCH_MAX_PRESSURE - PHASE_SEARCH_MIN_PRESSURE) / PHASE_SEARCH_STEP);
+    for (int i = 1; i <= steps; i++) {
+      FluidState lower = flashAt(PHASE_SEARCH_MAX_PRESSURE - i * PHASE_SEARCH_STEP, temperature, 0.0);
+      if (!lower.evaluated) {
+        return PhaseChange.unknown("flash_failed");
+      }
+      FluidState[] bracket = locatePhaseChange(upper, lower);
+      if (bracket != null) {
+        return PhaseChange.between(bracket[0], bracket[1]);
+      }
+      upper = lower;
+    }
+    return PhaseChange.none();
+  }
+
+  /**
+   * Checks whether a fluid with one phase at two neighbouring depths changes between dense phase and gas between them.
+   *
+   * @param first the first state
+   * @param second the second state
+   * @return true if both states have one phase and there is a phase change between them
+   */
+  private boolean changesPhaseBetween(FluidState first, FluidState second) {
+    return first.evaluated && second.evaluated && first.numberOfPhases == 1 && second.numberOfPhases == 1
+        && locatePhaseChange(first, second) != null;
+  }
+
+  /**
+   * Locates a phase change on the straight line in pressure and temperature between a state with one phase and another
+   * state. The interval is halved, and the half with the second phase or with the larger density change is kept. Over a
+   * small enough interval a continuous density curve has no change left, while a real phase change still has a jump.
+   *
+   * @param singlePhase a state with one phase
+   * @param other the state at the other end of the line
+   * @return the state with one phase and the state on the other side of the phase change, or null if there is none
+   */
+  private FluidState[] locatePhaseChange(FluidState singlePhase, FluidState other) {
+    FluidState near = singlePhase;
+    FluidState far = other;
+    while (far.numberOfPhases > 1 || densityRatio(near, far) > PHASE_CHANGE_DENSITY_RATIO) {
+      if (Math.abs(near.pressure - far.pressure) <= PHASE_CHANGE_TOLERANCE
+          && Math.abs(near.temperature - far.temperature) <= PHASE_CHANGE_TOLERANCE) {
+        return new FluidState[] {near, far};
+      }
+      FluidState middle = flashAt(0.5 * (near.pressure + far.pressure), 0.5 * (near.temperature + far.temperature),
+          0.5 * (near.depth + far.depth));
+      if (!middle.evaluated) {
+        // The change is inside this interval. Keeping the wider interval is the cautious answer.
+        return new FluidState[] {near, far};
+      }
+      boolean changeIsInNearHalf = middle.numberOfPhases > 1
+          || (far.numberOfPhases == 1 && densityRatio(near, middle) >= densityRatio(middle, far));
+      if (changeIsInNearHalf) {
+        far = middle;
+      } else {
+        near = middle;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Gives the ratio between the higher and the lower density of two states with one phase.
+   *
+   * @param first the first state
+   * @param second the second state
+   * @return the density ratio, 1 or higher
+   */
+  private static double densityRatio(FluidState first, FluidState second) {
+    return Math.max(first.phaseDensity, second.phaseDensity) / Math.min(first.phaseDensity, second.phaseDensity);
+  }
+
+  /**
+   * Gives the formation temperature at a depth, from a straight line between the wellhead and the bottom.
+   *
+   * @param depth depth in meters
+   * @return temperature in Kelvin
+   */
+  private double formationTemperatureAt(double depth) {
+    return 273.15 + formationTempTopC + (formationTempBottomC - formationTempTopC) * depth / wellDepth;
+  }
+
+  /**
+   * Flashes a copy of the injection fluid.
+   *
+   * @param pressure pressure in bara
+   * @param temperature temperature in Kelvin
+   * @param depth depth in meters, kept with the result
+   * @return the fluid state; marked as not evaluated if the flash failed or gave an unusable density
+   */
+  private FluidState flashAt(double pressure, double temperature, double depth) {
+    SystemInterface testFluid = fluid.clone();
+    testFluid.setTemperature(temperature);
+    testFluid.setPressure(pressure);
+    try {
+      new ThermodynamicOperations(testFluid).TPflash();
+      return new FluidState(testFluid, pressure, temperature, depth);
+    } catch (RuntimeException e) {
+      logger.warn("CO2 well {}: flash failed at {} bara and {} K", name, pressure, temperature, e);
+      return new FluidState(null, pressure, temperature, depth);
+    }
+  }
+
+  /**
+   * Whether the flowing design case is acceptable along the whole well, wellhead included: one phase at every
+   * calculated point, no phase change between the points, and all registered gas-phase impurity alarms evaluable and
+   * within their thresholds. A missing component or unavailable reading fails the screening verdict closed. The verdict
+   * does not cover shutdown, see {@code shutdown_assessment}, and does not qualify casing, cement, or other well
+   * integrity.
+   *
+   * @return true if the flowing well has one phase with no registered alarm exceeded
    */
   @SuppressWarnings("unchecked")
   public boolean isSafeToOperate() {
@@ -517,7 +822,9 @@ public class CO2InjectionWellAnalyzer {
       return false;
     }
     int nPhases = (int) designCase.getOrDefault("n_phases", 0);
-    return nPhases == 1 && Boolean.TRUE.equals(designCase.get("alarms_evaluable"))
+    return nPhases == 1 && Boolean.TRUE.equals(designCase.get("profile_evaluable"))
+        && Boolean.FALSE.equals(designCase.get("phase_change_in_well"))
+        && Boolean.TRUE.equals(designCase.get("alarms_evaluable"))
         && !Boolean.TRUE.equals(designCase.get("any_alarm_exceeded"));
   }
 
@@ -546,5 +853,137 @@ public class CO2InjectionWellAnalyzer {
    */
   public boolean isAnalysisComplete() {
     return analysisComplete;
+  }
+
+  /** Result of one flash of the injection fluid at a point in the well. */
+  private static final class FluidState {
+    /** The flashed fluid, or null if the flash failed. */
+    private final SystemInterface fluid;
+    /** Pressure in bara. */
+    private final double pressure;
+    /** Temperature in Kelvin. */
+    private final double temperature;
+    /** Depth in meters. */
+    private final double depth;
+    /** Number of phases, or 0 if the flash failed. */
+    private final int numberOfPhases;
+    /** Density of the first phase from the equation of state; only used to compare states with each other. */
+    private final double phaseDensity;
+    /** Whether the state can be used. */
+    private final boolean evaluated;
+
+    /**
+     * Stores a flashed fluid.
+     *
+     * @param fluid the flashed fluid, or null if the flash failed
+     * @param pressure pressure in bara
+     * @param temperature temperature in Kelvin
+     * @param depth depth in meters
+     */
+    private FluidState(SystemInterface fluid, double pressure, double temperature, double depth) {
+      this.fluid = fluid;
+      this.pressure = pressure;
+      this.temperature = temperature;
+      this.depth = depth;
+      this.phaseDensity = fluid == null ? Double.NaN : fluid.getPhase(0).getDensity();
+      this.evaluated = Double.isFinite(phaseDensity) && phaseDensity > 0.0;
+      this.numberOfPhases = evaluated ? fluid.getNumberOfPhases() : 0;
+    }
+
+    /**
+     * Whether the fluid has a phase of type gas. The equation of state also gives this type to some dense fluids.
+     *
+     * @return true if there is a phase of type gas
+     */
+    private boolean hasGasPhase() {
+      return evaluated && fluid.hasPhaseType("gas");
+    }
+
+    /**
+     * Calculates the mass density of the total fluid, with volume correction.
+     *
+     * @return density in kg/m3
+     */
+    private double getMassDensity() {
+      fluid.initPhysicalProperties("density");
+      return fluid.getDensity("kg/m3");
+    }
+  }
+
+  /** Highest gas phase fraction of one component. */
+  private static final class GasReading {
+    /** Mole fraction in the gas phase, or null if there is no gas phase. */
+    private Double moleFraction;
+    /** Depth of the reading in meters, or null if there is no gas phase. */
+    private Double depth;
+    /** Whether all points could be read. */
+    private boolean evaluated = true;
+  }
+
+  /** Change from dense phase to gas or two phases at constant temperature. */
+  private static final class PhaseChange {
+    /** Lowest pressure with dense phase only, in bara. NaN if no change was found. */
+    private final double densePressure;
+    /** Fluid state just below the change, or null if no change was found. */
+    private final FluidState gasSide;
+    /** Status text for the results. */
+    private final String status;
+    /** Whether the search failed, so that nothing is known about the phase. */
+    private final boolean unknown;
+
+    /**
+     * Stores a search result.
+     *
+     * @param densePressure lowest pressure with dense phase only, in bara
+     * @param gasSide fluid state just below the change
+     * @param status status text for the results
+     * @param unknown whether the search failed
+     */
+    private PhaseChange(double densePressure, FluidState gasSide, String status, boolean unknown) {
+      this.densePressure = densePressure;
+      this.gasSide = gasSide;
+      this.status = status;
+      this.unknown = unknown;
+    }
+
+    /**
+     * Creates the result for a located change.
+     *
+     * @param dense the state on the dense side
+     * @param gasSide the state on the other side
+     * @return the phase change
+     */
+    private static PhaseChange between(FluidState dense, FluidState gasSide) {
+      return new PhaseChange(dense.pressure, gasSide, "found", false);
+    }
+
+    /**
+     * Creates the result for a fluid without a phase change in the searched range, such as a supercritical fluid.
+     *
+     * @return the phase change
+     */
+    private static PhaseChange none() {
+      return new PhaseChange(Double.NaN, null, "no_phase_change_between_" + (int) PHASE_SEARCH_MIN_PRESSURE + "_and_"
+          + (int) PHASE_SEARCH_MAX_PRESSURE + "_bara", false);
+    }
+
+    /**
+     * Creates the result for a search that failed.
+     *
+     * @param reason the reason
+     * @return the phase change
+     */
+    private static PhaseChange unknown(String reason) {
+      return new PhaseChange(Double.NaN, null, reason, true);
+    }
+
+    /**
+     * Whether a phase change was located.
+     *
+     * @return true if located
+     */
+    private boolean isFound() {
+      return gasSide != null;
+    }
   }
 }

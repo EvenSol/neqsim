@@ -3,6 +3,7 @@ package neqsim.process.equipment.pipeline;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.List;
 import java.util.Map;
@@ -558,5 +559,227 @@ public class CO2InjectionNIPsTest {
     int twoPhasePoints = (int) phaseScan.get("two_phase_points_found");
     // CO2 with impurities should have a two-phase region
     assertTrue(twoPhasePoints > 0, "Should find two-phase region for impure CO2");
+  }
+
+  /**
+   * Creates an analyzer for a 1300 m well with 150 t/h.
+   *
+   * @param whp wellhead pressure in bara
+   * @param whtC wellhead temperature in Celsius
+   * @param topC formation temperature at the wellhead in Celsius
+   * @param composition pairs of component name and mole fraction
+   * @return the analyzer, not yet run
+   */
+  private static CO2InjectionWellAnalyzer wellAnalyzer(double whp, double whtC, double topC, Object... composition) {
+    SystemInterface fluid = new SystemSrkEos(298.15, 90.0);
+    for (int i = 0; i < composition.length; i += 2) {
+      fluid.addComponent((String) composition[i], (double) composition[i + 1]);
+    }
+    fluid.setMixingRule("classic");
+    CO2InjectionWellAnalyzer analyzer = new CO2InjectionWellAnalyzer("well");
+    analyzer.setFluid(fluid);
+    analyzer.setWellGeometry(1300.0, 0.1571, 4.5e-5);
+    analyzer.setOperatingConditions(whp, whtC, 150000.0);
+    analyzer.setFormationTemperature(topC, 43.0);
+    return analyzer;
+  }
+
+  /**
+   * Creates an analyzer for CO2 with 2 % hydrogen and 1 % nitrogen and 4 Celsius at the wellhead.
+   *
+   * @param whp wellhead pressure in bara
+   * @param whtC wellhead temperature in Celsius
+   * @return the analyzer, not yet run
+   */
+  private static CO2InjectionWellAnalyzer hydrogenWell(double whp, double whtC) {
+    return wellAnalyzer(whp, whtC, 4.0, "CO2", 0.97, "hydrogen", 0.02, "nitrogen", 0.01);
+  }
+
+  @SuppressWarnings("unchecked")
+  private static Map<String, Object> section(CO2InjectionWellAnalyzer analyzer, String key) {
+    return (Map<String, Object>) analyzer.getResults().get(key);
+  }
+
+  @SuppressWarnings("unchecked")
+  private static Map<String, Object> shutIn(CO2InjectionWellAnalyzer analyzer, int whp) {
+    return (Map<String, Object>) section(analyzer, "shutdown_assessment").get("WHP_" + whp + "_bara");
+  }
+
+  @Test
+  public void testPureCO2MinimumPressureIsTheVapourPressure() {
+    // Vapour pressures of CO2 from the Span-Wagner reference equation (CoolProp).
+    double[][] vapourPressures = {{4.0, 38.7}, {12.0, 47.3}, {20.0, 57.3}};
+    for (double[] point : vapourPressures) {
+      CO2InjectionWellAnalyzer analyzer = wellAnalyzer(90.0, 25.0, point[0], "CO2", 1.0);
+      analyzer.runFullAnalysis();
+
+      Map<String, Object> envelope = section(analyzer, "safe_operating_envelope");
+      double minimum = (double) envelope.get("min_safe_WHP_cold_bara");
+      assertEquals(point[1], minimum, 1.0, "at " + point[0] + " C");
+      assertEquals(point[1], (double) envelope.get("phase_change_pressure_cold_bara"), 0.5);
+      assertEquals("found", envelope.get("min_safe_WHP_status"));
+      for (int whp : new int[] {90, 80, 70, 60, 55, 50, 45}) {
+        assertEquals(whp >= minimum, shutIn(analyzer, whp).get("safe"), whp + " bara at " + point[0] + " C");
+      }
+    }
+  }
+
+  @Test
+  public void testAlmostPureCO2HasMinimumPressureAndEvaluatedAlarm() {
+    CO2InjectionWellAnalyzer analyzer = wellAnalyzer(90.0, 25.0, 20.0, "CO2", 0.999, "hydrogen", 0.0005, "nitrogen",
+        0.0005);
+    analyzer.addTrackedComponent("hydrogen", 0.04);
+    analyzer.runFullAnalysis();
+
+    Map<String, Object> envelope = section(analyzer, "safe_operating_envelope");
+    assertEquals(58.2, (double) envelope.get("phase_change_pressure_cold_bara"), 0.5);
+    @SuppressWarnings("unchecked")
+    Map<String, Object> alarms = (Map<String, Object>) envelope.get("alarm_results");
+    double firstGasHydrogen = (double) alarms.get("hydrogen_max_gas_frac");
+    assertTrue(firstGasHydrogen > 0.0005 && firstGasHydrogen < 0.04, "hydrogen in the first gas: " + firstGasHydrogen);
+  }
+
+  @Test
+  public void testMinimumPressureIsNullWithReasonWhenNoneExists() {
+    CO2InjectionWellAnalyzer supercritical = wellAnalyzer(90.0, 40.0, 35.0, "CO2", 1.0);
+    supercritical.runFullAnalysis();
+    Map<String, Object> envelope = section(supercritical, "safe_operating_envelope");
+    assertTrue(envelope.containsKey("min_safe_WHP_cold_bara"));
+    assertNull(envelope.get("min_safe_WHP_cold_bara"));
+    assertEquals("no_phase_change_between_5_and_300_bara", envelope.get("min_safe_WHP_status"));
+    assertEquals("single_phase", shutIn(supercritical, 60).get("status"));
+
+    CO2InjectionWellAnalyzer wet = wellAnalyzer(90.0, 25.0, 4.0, "CO2", 0.98, "water", 0.02);
+    wet.runFullAnalysis();
+    assertNull(section(wet, "safe_operating_envelope").get("min_safe_WHP_cold_bara"));
+    assertEquals("two_phase_at_300_bara", section(wet, "safe_operating_envelope").get("min_safe_WHP_status"));
+    assertEquals("not_evaluated", shutIn(wet, 90).get("status"));
+    assertEquals(false, shutIn(wet, 90).get("safe"));
+  }
+
+  @Test
+  public void testFailedFlashIsNotReportedAsSafe() {
+    CO2InjectionWellAnalyzer analyzer = wellAnalyzer(90.0, 25.0, Double.NaN, "CO2", 1.0);
+    analyzer.runFullAnalysis();
+    assertNull(section(analyzer, "safe_operating_envelope").get("min_safe_WHP_cold_bara"));
+    assertEquals("flash_failed", section(analyzer, "safe_operating_envelope").get("min_safe_WHP_status"));
+    assertEquals("not_evaluated", shutIn(analyzer, 90).get("status"));
+    assertEquals(false, shutIn(analyzer, 90).get("safe"));
+  }
+
+  @Test
+  public void testBubblePointAboveOneHundredBaraIsFound() {
+    CO2InjectionWellAnalyzer analyzer = wellAnalyzer(90.0, 25.0, 4.0, "CO2", 0.8, "hydrogen", 0.2);
+    analyzer.addTrackedComponent("hydrogen", 0.04);
+    analyzer.runFullAnalysis();
+
+    assertTrue((double) section(analyzer, "safe_operating_envelope").get("min_safe_WHP_cold_bara") > 200.0);
+    // At 45 bara the whole well is gas with the feed composition, 20 % hydrogen.
+    assertEquals(false, shutIn(analyzer, 45).get("has_two_phase"));
+    assertEquals(0.2, (double) shutIn(analyzer, 45).get("max_impurity_mol_frac"), 1.0e-6);
+    assertEquals("impurity_limit_exceeded", shutIn(analyzer, 45).get("status"));
+  }
+
+  @Test
+  public void testShutInVerdictUsesRegisteredLimits() {
+    CO2InjectionWellAnalyzer noLimit = hydrogenWell(90.0, 25.0);
+    CO2InjectionWellAnalyzer lowLimit = hydrogenWell(90.0, 25.0);
+    lowLimit.addTrackedComponent("hydrogen", 0.04);
+    CO2InjectionWellAnalyzer highLimit = hydrogenWell(90.0, 25.0);
+    highLimit.addTrackedComponent("hydrogen", 0.30);
+    CO2InjectionWellAnalyzer disabledLimit = hydrogenWell(90.0, 25.0);
+    disabledLimit.addTrackedComponent("hydrogen", 0.0);
+    CO2InjectionWellAnalyzer missingComponent = hydrogenWell(90.0, 25.0);
+    missingComponent.addTrackedComponent("hydrogen", 0.30);
+    missingComponent.addTrackedComponent("argon", 0.30);
+    noLimit.runFullAnalysis();
+    lowLimit.runFullAnalysis();
+    highLimit.runFullAnalysis();
+    disabledLimit.runFullAnalysis();
+    missingComponent.runFullAnalysis();
+
+    for (int whp : new int[] {60, 55, 50, 45}) {
+      assertEquals(true, shutIn(noLimit, whp).get("has_two_phase"));
+      assertEquals("gas_without_registered_limit", shutIn(noLimit, whp).get("status"));
+      assertEquals(false, shutIn(noLimit, whp).get("safe"));
+      assertEquals("impurity_limit_exceeded", shutIn(lowLimit, whp).get("status"));
+      assertEquals(false, shutIn(lowLimit, whp).get("safe"));
+      assertEquals("gas_within_impurity_limits", shutIn(highLimit, whp).get("status"));
+      assertEquals(true, shutIn(highLimit, whp).get("safe"));
+      assertEquals(false, shutIn(disabledLimit, whp).get("safe"));
+      assertEquals("not_evaluated", shutIn(missingComponent, whp).get("status"));
+      assertEquals(false, shutIn(missingComponent, whp).get("safe"));
+    }
+    assertEquals(true, shutIn(noLimit, 70).get("safe"));
+    assertEquals(64.0, (double) section(noLimit, "safe_operating_envelope").get("min_safe_WHP_cold_bara"), 1.0e-9);
+  }
+
+  @Test
+  public void testShutInPressureComesFromFluidDensity() {
+    CO2InjectionWellAnalyzer analyzer = wellAnalyzer(90.0, 25.0, 20.0, "CO2", 1.0);
+    analyzer.runFullAnalysis();
+    // Liquid CO2 at 700 to 900 kg/m3 gives 89 to 115 bar over 1300 m; CO2 gas gives far less.
+    double liquidColumn = (double) shutIn(analyzer, 90).get("BHP_bara") - 90.0;
+    double gasColumn = (double) shutIn(analyzer, 45).get("BHP_bara") - 45.0;
+    assertTrue(liquidColumn > 89.0 && liquidColumn < 115.0, "liquid column: " + liquidColumn);
+    assertTrue(gasColumn > 10.0 && gasColumn < 30.0, "gas column: " + gasColumn);
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  public void testTwoPhasesAtTheWellheadAreNotSafe() {
+    CO2InjectionWellAnalyzer analyzer = hydrogenWell(62.0, 5.0);
+    analyzer.addTrackedComponent("hydrogen", 0.04);
+    analyzer.runFullAnalysis();
+
+    Map<String, Object> designCase = section(analyzer, "design_case");
+    assertEquals(1, designCase.get("n_phases"), "one phase at the bottom");
+    assertEquals(2, designCase.get("wellhead_n_phases"));
+    assertEquals(0.0, (double) designCase.get("two_phase_min_depth_m"), 1.0e-9);
+    assertTrue((double) designCase.get("max_two_phase_gas_mol_frac") > 0.0);
+    Map<String, Object> hydrogen = (Map<String, Object>) ((Map<String, Object>) designCase.get("alarm_results"))
+        .get("hydrogen");
+    assertEquals(0.18, (double) hydrogen.get("gas_mol_frac"), 0.01);
+    assertEquals(0.0, (double) hydrogen.get("depth_m"), 1.0e-9);
+    assertFalse(analyzer.isSafeToOperate());
+
+    CO2InjectionWellAnalyzer withoutLimit = hydrogenWell(62.0, 5.0);
+    withoutLimit.runFullAnalysis();
+    assertFalse(withoutLimit.isSafeToOperate(), "two phases are not safe without a registered limit either");
+  }
+
+  @Test
+  public void testPureCO2ThatCondensesInTheFlowingWellIsNotSafe() {
+    // Gas at 60 bara and 25 C, dense phase further down. No point has two phases in a TP flash.
+    CO2InjectionWellAnalyzer analyzer = wellAnalyzer(60.0, 25.0, 4.0, "CO2", 1.0);
+    analyzer.runFullAnalysis();
+    assertEquals(true, section(analyzer, "design_case").get("phase_change_in_well"));
+    assertFalse(analyzer.isSafeToOperate());
+  }
+
+  @Test
+  public void testCO2FractionIsKnownBeforeTheFirstFlash() {
+    SystemInterface fluid = new SystemSrkEos(298.15, 90.0);
+    fluid.addComponent("CO2", 3.0);
+    fluid.addComponent("nitrogen", 1.0);
+    assertEquals(0.75, CO2FlowCorrections.getCO2MoleFraction(fluid), 1.0e-12);
+    assertTrue(CO2FlowCorrections.isCO2DominatedFluid(fluid));
+
+    SystemInterface gas = new SystemSrkEos(298.15, 90.0);
+    gas.addComponent("methane", 1.0);
+    assertEquals(0.0, CO2FlowCorrections.getCO2MoleFraction(gas), 0.0);
+  }
+
+  /** Runs the documented Python example with the same calls and reads the documented keys. */
+  @Test
+  public void testDocumentedExampleGivesMinimumPressure() {
+    CO2InjectionWellAnalyzer analyzer = wellAnalyzer(90.0, 25.0, 4.0, "CO2", 0.96225, "nitrogen", 0.01975, "methane",
+        0.008, "hydrogen", 0.0075, "argon", 0.00175, "CO", 0.00075);
+    analyzer.addTrackedComponent("hydrogen", 0.04);
+    analyzer.runFullAnalysis();
+    assertTrue(analyzer.isSafeToOperate());
+    Map<String, Object> envelope = section(analyzer, "safe_operating_envelope");
+    assertEquals(59.0, (double) envelope.get("min_safe_WHP_cold_bara"), 1.0e-9);
+    assertEquals("found", envelope.get("min_safe_WHP_status"));
   }
 }

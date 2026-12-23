@@ -860,11 +860,13 @@ for scan in range(3):
 | `isConverged()` | `boolean` | Whether reconciliation succeeded |
 | `getObjectiveValue()` | `double` | Weighted sum of squared adjustments |
 | `getChiSquareStatistic()` | `double` | Same as objective — compared against chi-square distribution |
-| `getDegreesOfFreedom()` | `int` | Number of constraints (redundancy) |
+| `getDegreesOfFreedom()` | `int` | Number of constraints minus eliminated variables (redundancy) |
 | `isGlobalTestPassed()` | `boolean` | True if objective within chi-square critical value |
 | `getVariables()` | `List` | All variables with reconciled values |
 | `getGrossErrors()` | `List` | Variables flagged as gross errors |
 | `hasGrossErrors()` | `boolean` | Whether any gross errors were detected |
+| `getEliminatedVariables()` | `List` | Variables left out by `reconcileWithGrossErrorElimination` |
+| `getWarningMessage()` | `String` | Warning on a converged result, for example a faulty sensor that cannot be identified |
 | `getConstraintResidualsBefore()` | `double[]` | Constraint residuals using raw measurements |
 | `getConstraintResidualsAfter()` | `double[]` | Constraint residuals after reconciliation (near-zero) |
 | `getComputeTimeMs()` | `long` | Execution time in milliseconds |
@@ -953,7 +955,7 @@ logger.info(result.toReport());
 
 ## Gross Error Elimination
 
-When one sensor has a large systematic bias, simple reconciliation distorts all other readings. Use iterative elimination to automatically identify and downweight the faulty sensor:
+When one sensor has a large systematic bias, simple reconciliation distorts all other readings. Use iterative elimination to automatically identify and leave out the faulty sensor:
 
 ```java
 // Set a stricter threshold (99% confidence)
@@ -972,10 +974,27 @@ for (ReconciliationVariable ge : result.getGrossErrors()) {
 **How it works:**
 1. Run standard reconciliation
 2. Find the variable with the largest normalized residual exceeding the threshold
-3. Set that variable's uncertainty to a very large number (1×10¹²) — effectively removing it
-4. Re-reconcile
+3. Leave out its measured value. One balance is used to express the variable by the others, and the remaining balances still test the other measurements
+4. Re-reconcile, with one degree of freedom less
 5. Repeat until no more gross errors or max eliminations reached
-6. Restore original uncertainties and report all identified gross errors
+6. Return the last reconciliation, without the eliminated variables. Their reconciled values are calculated from the balances. The uncertainties of the variables are never changed
+
+`getGrossErrors()` holds the eliminated variables in the order they were found, followed by any variable that still fails the last test. `getEliminatedVariables()` holds only the eliminated ones.
+
+**Example.** A separator, a second stage and a gas mixer with six flow meters. The oil meter shows 310, the true value is 250:
+
+| Meter | True | Measured | Sigma | `reconcile()` | `reconcileWithGrossErrorElimination(2)` |
+|-------|-----:|---------:|------:|--------------:|----------------------------------------:|
+| Feed | 1000 | 1003 | 10 | 1023.8 | 1002.4 |
+| Gas 1 | 600 | 598 | 8 | 597.6 | 600.2 |
+| Liquid 1 | 400 | 402 | 6 | 426.2 | 402.2 |
+| Gas 2 | 150 | 149 | 4 | 138.2 | 149.5 |
+| Oil | 250 | **310** | 5 | 288.0 | 252.7 |
+| Total gas | 750 | 752 | 9 | 735.7 | 749.7 |
+
+**When the faulty sensor cannot be identified.** Two variables that take part in the same balances in the same way get the same normalized residual. With a single balance this is true for all of them. The engine then eliminates nothing more, and `getWarningMessage()` names the candidates. Always read it together with `isGlobalTestPassed()`. More balances or measurements are needed to tell the sensors apart.
+
+**Several faulty sensors.** The sensors are eliminated one at a time. With few balances, two large errors can together point at a sensor that is good. Check the eliminated sensors in the field before you use the result.
 
 ---
 
@@ -1643,7 +1662,8 @@ String report = result.toReport();
 | `IllegalArgumentException: Uncertainty must be positive` | Sigma ≤ 0 | All uncertainties must be strictly positive |
 | `IllegalArgumentException: Constraint length does not match` | Coefficient array size ≠ number of variables | Ensure constraint array has exactly one entry per registered variable |
 | `IllegalArgumentException: Variable not found` | Name in `addMassBalanceConstraint` doesn't match any variable | Check variable names match exactly (case-sensitive) |
-| Matrix inversion fails | Singular constraint matrix (redundant constraints) | Check that constraints are linearly independent |
+| "The constraints are linearly dependent" | The named constraint follows from the ones before it, such as an overall balance next to all its parts | Remove the named constraint |
+| "The measured value of ... is not a finite number" | A measurement is NaN or infinite | Leave out the variable or replace the value |
 
 ---
 

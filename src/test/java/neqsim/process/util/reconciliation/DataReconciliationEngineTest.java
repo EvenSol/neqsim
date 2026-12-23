@@ -3,8 +3,11 @@ package neqsim.process.util.reconciliation;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -148,6 +151,174 @@ public class DataReconciliationEngineTest {
 
     ReconciliationResult result = engine.reconcileWithGrossErrorElimination(2);
     assertTrue(result.isConverged());
+  }
+
+  /** Measured values of a network with three balances. The true values are 1000, 600, 400, 150, 250 and 750. */
+  private static final double[] NETWORK_MEASURED = {1003.0, 598.0, 402.0, 149.0, 251.0, 752.0};
+
+  /** Uncertainties of the network measurements. */
+  private static final double[] NETWORK_SIGMA = {10.0, 8.0, 6.0, 4.0, 5.0, 9.0};
+
+  /**
+   * Sets up a separator, a second stage and a gas mixer.
+   *
+   * @param measured measured values of feed, gas1, liq1, gas2, oil and gastot
+   * @return the engine
+   */
+  private static DataReconciliationEngine network(double... measured) {
+    String[] names = {"feed", "gas1", "liq1", "gas2", "oil", "gastot"};
+    DataReconciliationEngine network = new DataReconciliationEngine();
+    for (int i = 0; i < names.length; i++) {
+      network.addVariable(new ReconciliationVariable(names[i], measured[i], NETWORK_SIGMA[i]));
+    }
+    network.addMassBalanceConstraint("separator", new String[] {"feed"}, new String[] {"gas1", "liq1"});
+    network.addMassBalanceConstraint("second stage", new String[] {"liq1"}, new String[] {"gas2", "oil"});
+    network.addMassBalanceConstraint("gas mixer", new String[] {"gas1", "gas2"}, new String[] {"gastot"});
+    return network;
+  }
+
+  /**
+   * Checks reconciled values, the balances, and that the uncertainties were not changed.
+   *
+   * @param network the engine after reconciliation
+   * @param result its result
+   * @param expected expected values within 0.1
+   */
+  private static void assertReconciled(DataReconciliationEngine network, ReconciliationResult result,
+      double... expected) {
+    assertTrue(result.isConverged());
+    for (int i = 0; i < expected.length; i++) {
+      ReconciliationVariable variable = network.getVariables().get(i);
+      assertEquals(expected[i], variable.getReconciledValue(), 0.1, variable.getName());
+      assertEquals(NETWORK_SIGMA[i], variable.getUncertainty(), 0.0, "uncertainty of " + variable.getName());
+    }
+    for (double residual : result.getConstraintResidualsAfter()) {
+      assertEquals(0.0, residual, 1.0e-9);
+    }
+  }
+
+  /**
+   * Gives the names of some variables.
+   *
+   * @param variables the variables
+   * @return the names in the same order
+   */
+  private static List<String> names(List<ReconciliationVariable> variables) {
+    List<String> names = new ArrayList<String>();
+    for (ReconciliationVariable variable : variables) {
+      names.add(variable.getName());
+    }
+    return names;
+  }
+
+  @Test
+  void testFaultyMeterIsLeftOutOfTheFinalAnswer() {
+    for (int maxEliminations = 1; maxEliminations <= 3; maxEliminations++) {
+      DataReconciliationEngine network = network(1003.0, 598.0, 402.0, 149.0, 310.0, 752.0);
+      ReconciliationResult result = network.reconcileWithGrossErrorElimination(maxEliminations);
+      assertReconciled(network, result, 1002.4, 600.2, 402.2, 149.5, 252.7, 749.7);
+      assertTrue(result.isGlobalTestPassed());
+      assertEquals(Arrays.asList("oil"), names(result.getGrossErrors()));
+      assertEquals(Arrays.asList("oil"), names(result.getEliminatedVariables()));
+      assertEquals(2, result.getDegreesOfFreedom());
+      assertEquals("", result.getWarningMessage());
+      assertTrue(Math.abs(network.getVariable("oil").getNormalizedResidual()) > 1.96);
+      assertTrue(result.toReport().contains("(eliminated)"));
+      assertTrue(result.toJson().contains("\"eliminated\": true"));
+    }
+  }
+
+  @Test
+  void testMeterInTwoBalancesCanBeLeftOut() {
+    // liq1 connects the separator and the second stage. Without it, feed = gas1 + gas2 + oil.
+    DataReconciliationEngine network = network(1003.0, 598.0, 460.0, 149.0, 251.0, 752.0);
+    ReconciliationResult result = network.reconcileWithGrossErrorElimination(2);
+    assertEquals(Arrays.asList("liq1"), names(result.getEliminatedVariables()));
+    assertReconciled(network, result, 1001.48, 600.48, 401.0, 149.62, 251.38, 750.1);
+  }
+
+  @Test
+  void testTwoFaultyMetersAreLeftOut() {
+    DataReconciliationEngine network = network(1003.0, 598.0, 330.0, 149.0, 251.0, 900.0);
+    ReconciliationResult result = network.reconcileWithGrossErrorElimination(2);
+    assertEquals(Arrays.asList("gastot", "liq1"), names(result.getEliminatedVariables()));
+    assertEquals(Arrays.asList("gastot", "liq1"), names(result.getGrossErrors()));
+    assertEquals(1, result.getDegreesOfFreedom());
+    assertTrue(result.isGlobalTestPassed());
+    // Only feed = gas1 + gas2 + oil is left. Its imbalance of 5 is shared by the variances 100, 64, 16 and 25.
+    assertReconciled(network, result, 1000.56, 599.56, 401.0, 149.39, 251.61, 748.95);
+
+    DataReconciliationEngine oneAllowed = network(1003.0, 598.0, 330.0, 149.0, 251.0, 900.0);
+    ReconciliationResult partly = oneAllowed.reconcileWithGrossErrorElimination(1);
+    assertEquals(Arrays.asList("gastot"), names(partly.getEliminatedVariables()));
+    assertEquals("gastot", partly.getGrossErrors().get(0).getName());
+    assertTrue(names(partly.getGrossErrors()).contains("liq1"), "a meter that still fails is reported");
+    assertFalse(partly.isGlobalTestPassed());
+  }
+
+  @Test
+  void testSecondFaultThatCannotBeIdentifiedIsNotGuessed() {
+    // Without the total gas meter, gas2 and oil are only part of the second stage balance.
+    DataReconciliationEngine network = network(1003.0, 598.0, 402.0, 149.0, 350.0, 900.0);
+    ReconciliationResult result = network.reconcileWithGrossErrorElimination(3);
+    assertEquals(Arrays.asList("gastot"), names(result.getEliminatedVariables()));
+    assertTrue(result.getWarningMessage().contains("gas2, oil"), result.getWarningMessage());
+    assertFalse(result.isGlobalTestPassed());
+  }
+
+  @Test
+  void testEliminationWithoutFaultyMeterEqualsPlainReconciliation() {
+    DataReconciliationEngine plain = network(NETWORK_MEASURED);
+    ReconciliationResult expected = plain.reconcile();
+    for (int maxEliminations : new int[] {0, 2}) {
+      DataReconciliationEngine network = network(NETWORK_MEASURED);
+      ReconciliationResult result = network.reconcileWithGrossErrorElimination(maxEliminations);
+      assertTrue(result.getGrossErrors().isEmpty());
+      assertTrue(result.getEliminatedVariables().isEmpty());
+      assertEquals(expected.getObjectiveValue(), result.getObjectiveValue(), 0.0);
+      assertEquals(3, result.getDegreesOfFreedom());
+      for (int i = 0; i < NETWORK_SIGMA.length; i++) {
+        assertEquals(plain.getVariables().get(i).getReconciledValue(),
+            network.getVariables().get(i).getReconciledValue(), 0.0);
+      }
+    }
+  }
+
+  @Test
+  void testSingleBalanceDoesNotNameOneMeter() {
+    engine.addVariable(new ReconciliationVariable("feed", 1000.0, 10.0));
+    engine.addVariable(new ReconciliationVariable("gas", 600.0, 8.0));
+    engine.addVariable(new ReconciliationVariable("liquid", 300.0, 5.0));
+    engine.addConstraint(new double[] {1.0, -1.0, -1.0});
+
+    ReconciliationResult result = engine.reconcileWithGrossErrorElimination(2);
+    assertTrue(result.isConverged());
+    assertTrue(result.getEliminatedVariables().isEmpty());
+    assertFalse(result.isGlobalTestPassed());
+    assertEquals(3, result.getGrossErrors().size());
+    assertTrue(result.getWarningMessage().contains("feed, gas, liquid"), result.getWarningMessage());
+    assertTrue(result.toReport().contains("cannot be identified"));
+    assertTrue(result.toJson().contains("warningMessage"));
+  }
+
+  @Test
+  void testDependentAndUnusableInputIsExplained() {
+    DataReconciliationEngine dependent = network(NETWORK_MEASURED);
+    // The sum of the separator and second stage balances.
+    dependent.addMassBalanceConstraint("overall", new String[] {"feed"}, new String[] {"gas1", "gas2", "oil"});
+    ReconciliationResult result = dependent.reconcileWithGrossErrorElimination(1);
+    assertFalse(result.isConverged());
+    assertTrue(result.getErrorMessage().contains("linearly dependent: 'overall'"), result.getErrorMessage());
+
+    DataReconciliationEngine empty = network(NETWORK_MEASURED);
+    empty.addConstraint(new double[6], "empty");
+    assertTrue(empty.reconcile().getErrorMessage().contains("'empty'"));
+
+    ReconciliationResult notANumber = network(1003.0, Double.NaN, 402.0, 149.0, 251.0, 752.0).reconcile();
+    assertFalse(notANumber.isConverged());
+    assertTrue(notANumber.getErrorMessage().contains("'gas1'"));
+    assertThrows(IllegalArgumentException.class,
+        () -> network(NETWORK_MEASURED).reconcileWithGrossErrorElimination(-1));
   }
 
   // ==================== Named constraint convenience ====================

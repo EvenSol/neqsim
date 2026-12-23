@@ -146,6 +146,7 @@ mpc.applyMoves()
 - `SoftSensor.estimate()` returns `NaN` when stream/fluid is unavailable, the flash fails, or a selected phase property cannot be evaluated. Test `Double.isFinite` and preserve the output unit.
 - `DataReconciliationEngine` requires more variables than constraints. Constraints are caller-defined linear rows with coefficients ordered exactly as variables were added; the engine does not derive a process flowsheet balance automatically.
 - Reconciliation failure returns a result with `isConverged()==false` and a message such as `No variables added`, `No constraints added`, or `Need more variables ...`; never report default values as reconciled measurements.
+- `reconcileWithGrossErrorElimination(max)` returns the reconciliation without the eliminated meters (`getEliminatedVariables()`). When meters share the largest residual, as with a single balance, nothing is eliminated and `getWarningMessage()` names the candidates; report that, and do not name one meter as faulty.
 - `SteadyStateDetector`'s R-statistic is a data-window screen. A steady-state verdict does not prove tag independence, sensor health, process stability outside the selected window, or calibration validity.
 
 ## Sampled platform inlet choke MPC

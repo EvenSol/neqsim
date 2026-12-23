@@ -28,7 +28,7 @@ public class ReconciliationResult implements java.io.Serializable {
   /** Chi-square test statistic for the global test. */
   private double chiSquareStatistic;
 
-  /** Degrees of freedom = number of redundant measurements. */
+  /** Degrees of freedom = number of constraints minus number of eliminated variables. */
   private int degreesOfFreedom;
 
   /**
@@ -39,6 +39,9 @@ public class ReconciliationResult implements java.io.Serializable {
 
   /** Variables flagged as gross errors. */
   private final List<ReconciliationVariable> grossErrors;
+
+  /** Variables whose measured values were left out, in the order they were eliminated. */
+  private final List<ReconciliationVariable> eliminatedVariables;
 
   /** Constraint residuals before reconciliation. */
   private double[] constraintResidualsBefore;
@@ -55,6 +58,9 @@ public class ReconciliationResult implements java.io.Serializable {
   /** Error message if reconciliation failed. */
   private String errorMessage = "";
 
+  /** Warning about a successful reconciliation, empty if there is none. */
+  private String warningMessage = "";
+
   /**
    * Creates a reconciliation result.
    *
@@ -63,6 +69,7 @@ public class ReconciliationResult implements java.io.Serializable {
   public ReconciliationResult(List<ReconciliationVariable> variables) {
     this.variables = new ArrayList<ReconciliationVariable>(variables);
     this.grossErrors = new ArrayList<ReconciliationVariable>();
+    this.eliminatedVariables = new ArrayList<ReconciliationVariable>();
     this.converged = true;
   }
 
@@ -166,6 +173,26 @@ public class ReconciliationResult implements java.io.Serializable {
   }
 
   /**
+   * Returns the variables whose measured values were left out by
+   * {@link DataReconciliationEngine#reconcileWithGrossErrorElimination(int)}. Their reconciled values are calculated
+   * from the constraints and the other measurements.
+   *
+   * @return unmodifiable list in the order of elimination, empty if nothing was eliminated
+   */
+  public List<ReconciliationVariable> getEliminatedVariables() {
+    return Collections.unmodifiableList(eliminatedVariables);
+  }
+
+  /**
+   * Adds a variable whose measured value was left out.
+   *
+   * @param variable the eliminated variable
+   */
+  public void addEliminatedVariable(ReconciliationVariable variable) {
+    eliminatedVariables.add(variable);
+  }
+
+  /**
    * Returns whether any gross errors were detected.
    *
    * @return true if at least one variable was flagged
@@ -265,6 +292,24 @@ public class ReconciliationResult implements java.io.Serializable {
   }
 
   /**
+   * Returns a warning about a successful reconciliation, for example a gross error that cannot be tied to one variable.
+   *
+   * @return the warning, or an empty string if there is none
+   */
+  public String getWarningMessage() {
+    return warningMessage;
+  }
+
+  /**
+   * Sets the warning message.
+   *
+   * @param warningMessage the warning, or null for none
+   */
+  public void setWarningMessage(String warningMessage) {
+    this.warningMessage = warningMessage == null ? "" : warningMessage;
+  }
+
+  /**
    * Returns a JSON representation of the reconciliation result.
    *
    * @return JSON string with all variables, statistics, and gross errors
@@ -281,6 +326,9 @@ public class ReconciliationResult implements java.io.Serializable {
     if (!errorMessage.isEmpty()) {
       sb.append("  \"errorMessage\": \"").append(errorMessage).append("\",\n");
     }
+    if (!warningMessage.isEmpty()) {
+      sb.append("  \"warningMessage\": \"").append(warningMessage).append("\",\n");
+    }
     sb.append("  \"variables\": [\n");
     for (int i = 0; i < variables.size(); i++) {
       ReconciliationVariable v = variables.get(i);
@@ -291,7 +339,8 @@ public class ReconciliationResult implements java.io.Serializable {
       sb.append("\"adjustment\": ").append(v.getAdjustment()).append(", ");
       sb.append("\"uncertainty\": ").append(v.getUncertainty()).append(", ");
       sb.append("\"normalizedResidual\": ").append(v.getNormalizedResidual()).append(", ");
-      sb.append("\"grossError\": ").append(v.isGrossError());
+      sb.append("\"grossError\": ").append(v.isGrossError()).append(", ");
+      sb.append("\"eliminated\": ").append(eliminatedVariables.contains(v));
       if (!v.getUnit().isEmpty()) {
         sb.append(", \"unit\": \"").append(v.getUnit()).append("\"");
       }
@@ -333,9 +382,12 @@ public class ReconciliationResult implements java.io.Serializable {
     if (!grossErrors.isEmpty()) {
       sb.append("\nGross Errors Detected:\n");
       for (ReconciliationVariable ge : grossErrors) {
-        sb.append(
-            String.format("  %s: |r|=%.3f (threshold exceeded)\n", ge.getName(), Math.abs(ge.getNormalizedResidual())));
+        sb.append(String.format("  %s: |r|=%.3f (%s)\n", ge.getName(), Math.abs(ge.getNormalizedResidual()),
+            eliminatedVariables.contains(ge) ? "eliminated" : "threshold exceeded"));
       }
+    }
+    if (!warningMessage.isEmpty()) {
+      sb.append("\nWarning: ").append(warningMessage).append("\n");
     }
     return sb.toString();
   }

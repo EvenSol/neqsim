@@ -90,6 +90,7 @@ for (ReconciliationVariable variable : recon.getVariables()) {
 ReconciliationVariable inlet = recon.getVariable("flow_in1");
 
 // Alternatively, allow the engine to eliminate at most one gross error.
+// With a single balance, as here, a faulty meter cannot be identified: read getWarningMessage().
 ReconciliationResult grossErrorResult = recon.reconcileWithGrossErrorElimination(1);
 ```
 

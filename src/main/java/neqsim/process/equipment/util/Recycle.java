@@ -81,6 +81,12 @@ public class Recycle extends ProcessEquipmentBaseClass
    */
   private double absoluteFlowChange = Double.NaN;
 
+  /** Fraction of the largest return flow below which the loop counts as emptied. */
+  private static final double EMPTIED_FLOW_FRACTION = 1.0e-6;
+
+  /** Largest mass flow in kg/hr that has returned through this recycle. */
+  private double largestReturnFlow = 0.0;
+
   /**
    * Absolute flow tolerance in kg/hr. A value of 0.0 (the default) disables the criterion and restores pure
    * {@link #getErrorFlow()} checking.
@@ -457,6 +463,31 @@ public class Recycle extends ProcessEquipmentBaseClass
   }
 
   /**
+   * Checks whether the return flow has dropped to zero after the loop carried material.
+   *
+   * <p>
+   * A closed loop that loses material without makeup, such as a glycol circuit with losses in the regenerator, has
+   * zero flow as its only steady state. The recycle converges to that state, so {@link #solved()} is true. A scrubber
+   * return that runs dry gives the same result and is normal. The caller decides which of the two it is.
+   * </p>
+   *
+   * @return true if the return flow is below one millionth of {@link #getLargestReturnFlow()}
+   */
+  public boolean isEmptied() {
+    return largestReturnFlow > 0.0 && mixedStream != null && mixedStream.getThermoSystem() != null
+        && mixedStream.getFlowRate("kg/hr") <= EMPTIED_FLOW_FRACTION * largestReturnFlow;
+  }
+
+  /**
+   * Gets the largest mass flow that has returned through this recycle since it was created.
+   *
+   * @return largest return flow in kg/hr, or zero before the first run with flow
+   */
+  public double getLargestReturnFlow() {
+    return largestReturnFlow;
+  }
+
+  /**
    * Deactivates this recycle because its loop flow has collapsed below the configured {@link #getMinimumFlow()} cutoff.
    *
    * <p>
@@ -538,6 +569,8 @@ public class Recycle extends ProcessEquipmentBaseClass
       testOps.TPflashForModel();
     }
     mixedStream.setCalculationIdentifier(id);
+
+    largestReturnFlow = Math.max(largestReturnFlow, mixedStream.getFlowRate("kg/hr"));
 
     // Test the fixed-point residual before damping or clipping can hide a nonconverged return.
     setErrorCompositon(compositionBalanceCheck());
@@ -1861,6 +1894,7 @@ public class Recycle extends ProcessEquipmentBaseClass
     absoluteFlowTolerance = snapshot.absoluteFlowTolerance;
     absoluteFlowToleranceExplicit = snapshot.absoluteFlowToleranceExplicit;
     minimumFlow = snapshot.minimumFlow;
+    largestReturnFlow = snapshot.largestReturnFlow;
     accelerationMethod = snapshot.accelerationMethod;
     accelerationMethodExplicit = snapshot.accelerationMethodExplicit;
     adaptiveAcceleration = snapshot.adaptiveAcceleration;
@@ -1941,6 +1975,7 @@ public class Recycle extends ProcessEquipmentBaseClass
     private final double absoluteFlowTolerance;
     private final boolean absoluteFlowToleranceExplicit;
     private final double minimumFlow;
+    private final double largestReturnFlow;
     private final AccelerationMethod accelerationMethod;
     private final boolean accelerationMethodExplicit;
     private final boolean adaptiveAcceleration;
@@ -1992,6 +2027,7 @@ public class Recycle extends ProcessEquipmentBaseClass
       absoluteFlowTolerance = source.absoluteFlowTolerance;
       absoluteFlowToleranceExplicit = source.absoluteFlowToleranceExplicit;
       minimumFlow = source.minimumFlow;
+      largestReturnFlow = source.largestReturnFlow;
       accelerationMethod = source.accelerationMethod;
       accelerationMethodExplicit = source.accelerationMethodExplicit;
       adaptiveAcceleration = source.adaptiveAcceleration;

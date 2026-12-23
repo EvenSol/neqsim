@@ -8,6 +8,7 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -497,7 +498,27 @@ public class JsonProcessBuilder {
       warnings
           .add("process.run() threw on the final pass: " + lastRunError + " — partial results may still be available");
     }
+    warnAboutEmptiedRecycles(process);
     return lastRunError == null;
+  }
+
+  /**
+   * Warns about recycle loops that lost all material, since such a loop converges and otherwise looks like a success.
+   *
+   * @param process process after the last pass
+   */
+  private void warnAboutEmptiedRecycles(ProcessSystem process) {
+    for (ProcessEquipmentInterface unit : process.getUnitOperations()) {
+      if (unit instanceof Recycle && !unit.isLockedInactive() && ((Recycle) unit).isEmptied()) {
+        String warning = String.format(Locale.ROOT,
+            "Recycle '%s' is empty: the return flow is zero after a largest value of %.6g kg/hr. "
+                + "A closed loop with losses needs makeup. Ignore this if a dry return is expected.",
+            unit.getName(), ((Recycle) unit).getLargestReturnFlow());
+        if (!warnings.contains(warning)) {
+          warnings.add(warning);
+        }
+      }
+    }
   }
 
   /**

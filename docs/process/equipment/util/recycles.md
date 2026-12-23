@@ -364,6 +364,14 @@ Use `getIterations()`, `getErrorComposition()`, `getErrorFlow()`,
 `getErrorTemperature()` and `getErrorPressure()` for the bulk diagnostics.
 Check external component balances separately, including each product phase.
 
+### Loops That Run Empty
+
+A closed loop that loses material without makeup has zero flow as its only steady state. A glycol circuit that loses
+TEG with the stripper overhead is an example. The recycle converges to that state and `solved()` is true. Check
+`recycle.isEmptied()` after the run. It is true when the return flow has dropped below one millionth of
+`recycle.getLargestReturnFlow()`. A process built from JSON adds the warning `Recycle '<name>' is empty`. Add a makeup
+stream that covers the losses. A scrubber return that runs dry sets the same flag and is normal.
+
 ---
 
 ## Troubleshooting

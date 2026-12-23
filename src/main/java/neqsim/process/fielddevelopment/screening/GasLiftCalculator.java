@@ -3,6 +3,8 @@ package neqsim.process.fielddevelopment.screening;
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.List;
+import neqsim.process.equipment.pipeline.VoidFractionCorrelations;
+import neqsim.pvtsimulation.util.ZFactorCorrelations;
 import neqsim.thermo.ThermodynamicConstantsInterface;
 import neqsim.util.unit.LengthUnit;
 import neqsim.util.unit.PressureUnit;
@@ -27,16 +29,27 @@ import neqsim.util.unit.TemperatureUnit;
  * pressure balance is:
  * </p>
  * <p>
- * <code>P_reservoir = P_wellhead + ΔP_friction + ΔP_hydrostatic</code>
+ * <code>P_reservoir - q / PI = P_wellhead + ΔP_friction + ΔP_hydrostatic</code>
  * </p>
  * <p>
- * where the hydrostatic term depends on the average mixture density, which decreases with increasing GLR.
+ * More gas lowers the mixture density, but it also raises the velocity and therefore the friction. The tubing is
+ * integrated from the wellhead down. Each segment uses the Hall-Yarborough compressibility factor, the
+ * Woldesemayat-Ghajar (2007) drift-flux holdup and the Haaland friction factor at local pressure and temperature.
  * </p>
+ *
+ * <h2>Basis and Limits</h2>
+ * <ul>
+ * <li>All rates are <b>liquid</b> rates, oil plus water. Multiply by (1 - water cut) to get the oil rate.</li>
+ * <li>All gas-liquid ratios, including the formation GOR, are Sm3 gas per Sm3 <b>liquid</b>. For a wet well, set the
+ * formation GOR to the produced gas-oil ratio times (1 - water cut).</li>
+ * <li>All gas is treated as free gas. Gas dissolved in the oil and oil shrinkage are not modelled.</li>
+ * <li>Lift gas is assumed to enter at the bottom of the tubing.</li>
+ * </ul>
  *
  * <h2>Optimal GLR</h2>
  * <p>
- * Production increases with gas injection until friction losses dominate. The optimal GLR represents the economic
- * balance between increased production and compression costs.
+ * Production increases with gas injection until friction losses dominate. The optimal GLR is the point on the
+ * performance curve with the highest liquid rate. Compression cost is not part of that choice.
  * </p>
  *
  * <h2>Usage Example</h2>
@@ -55,7 +68,7 @@ import neqsim.util.unit.TemperatureUnit;
  *
  * GasLiftResult result = calc.calculate();
  * System.out.println("Optimal GLR: " + result.getOptimalGLR() + " Sm3/Sm3");
- * System.out.println("Oil rate: " + result.getOilRate() + " Sm3/day");
+ * System.out.println("Liquid rate: " + result.getOilRate() + " Sm3/day");
  * System.out.println("Injection rate: " + result.getInjectionRate() + " MSm3/day");
  * System.out.println("Compression power: " + result.getCompressionPower() + " kW");
  * }</pre>
@@ -72,6 +85,28 @@ public class GasLiftCalculator implements Serializable {
   private static final double GAS_CONSTANT = 8.314; // J/(mol·K)
   private static final double STANDARD_PRESSURE = 1.01325; // bara
   private static final double STANDARD_TEMPERATURE = 288.15; // K (15°C)
+  private static final double SECONDS_PER_DAY = 86400.0;
+
+  // Constant fluid properties of the screening model
+  private static final double PSEUDO_CRITICAL_PRESSURE = 46.0; // bara, typical lean natural gas
+  private static final double PSEUDO_CRITICAL_TEMPERATURE = 190.0; // K, typical lean natural gas
+  private static final double LIQUID_VISCOSITY = 0.001; // Pa·s (1 cP)
+  private static final double GAS_VISCOSITY = 0.00002; // Pa·s (0.02 cP)
+  /** Typical gas-oil interfacial tension in N/m. The drift velocity depends only on its fourth root. */
+  private static final double INTERFACIAL_TENSION = 0.02;
+  private static final double VERTICAL_INCLINATION_DEG = 90.0;
+
+  // Numerical settings
+  private static final int TUBING_SEGMENTS = 20;
+  /** Number of equal rate steps used to bracket the operating point. */
+  private static final int BRACKET_STEPS = 40;
+  /** Ratio between two trial rates near zero, where equal steps are too coarse. */
+  private static final double LOW_RATE_STEP_RATIO = 0.8;
+  /** A well that cannot carry this fraction of its open-flow rate is reported as dead. */
+  private static final double LOWEST_RATE_FRACTION = 1.0e-3;
+  /** Allowed difference between inflow and tubing pressure at the operating point, in bar. */
+  private static final double PRESSURE_TOLERANCE_BAR = 1.0e-3;
+  private static final int MAX_SOLVER_ITERATIONS = 100;
 
   // Well parameters
   private double reservoirPressure = 250.0; // bara
@@ -120,13 +155,17 @@ public class GasLiftCalculator implements Serializable {
    * Performs complete gas lift calculation.
    *
    * @return gas lift result with all calculated values
+   * @throws IllegalArgumentException if a well parameter is not finite or has no physical meaning
    */
   public GasLiftResult calculate() {
-    // 1. Calculate natural flow conditions (zero gas lift)
-    double naturalFlowRate = calculateNaturalFlowRate();
+    validateWellInput();
 
-    // 2. Generate performance curve (production vs. GLR)
+    // 1. Generate performance curve (production vs. GLR)
     generatePerformanceCurve();
+
+    // 2. Natural flow is the first curve point, which has no lift gas. Using the same tubing model for both rates
+    // makes the reported increase the effect of the lift gas alone.
+    double naturalFlowRate = performanceCurve.get(0).productionRate;
 
     // 3. Find optimal GLR
     findOptimalGLR();
@@ -153,24 +192,37 @@ public class GasLiftCalculator implements Serializable {
   }
 
   /**
-   * Calculates natural flow rate without gas lift using inflow performance.
+   * Refuse input that would otherwise give a meaningless rate without any warning.
    *
-   * @return natural flow rate in Sm3/day
+   * @throws IllegalArgumentException if a well parameter is not finite or has no physical meaning
    */
-  private double calculateNaturalFlowRate() {
-    // Simplified: assume well can flow if Pres > Pwf_min where Pwf_min is hydrostatic
-    double avgFluidDensity = calculateAverageFluidDensity(formationGOR);
-    double hydrostaticGradient = avgFluidDensity * GRAVITY / 1e5; // bar/m
-
-    double minBHP = wellheadPressure + hydrostaticGradient * wellDepth;
-
-    if (minBHP >= reservoirPressure) {
-      return 0.0; // Well cannot flow naturally
+  private void validateWellInput() {
+    requirePositive(reservoirPressure, "Reservoir pressure (bara)");
+    requirePositive(reservoirTemperature, "Reservoir temperature (K)");
+    requirePositive(wellheadPressure, "Wellhead pressure (bara)");
+    requirePositive(wellDepth, "Well depth (m)");
+    requirePositive(tubingID, "Tubing inner diameter (m)");
+    requirePositive(productivityIndex, "Productivity index (Sm3/day/bar)");
+    requirePositive(oilDensityStd, "Oil density (kg/m3)");
+    if (!Double.isFinite(waterCut)) {
+      throw new IllegalArgumentException("Water cut must be finite, but is " + waterCut);
     }
+    if (!Double.isFinite(formationGOR) || formationGOR < 0.0) {
+      throw new IllegalArgumentException("Formation GOR must be finite and not negative, but is " + formationGOR);
+    }
+  }
 
-    // Use productivity index (simplified linear IPR)
-    double drawdown = reservoirPressure - minBHP;
-    return productivityIndex * drawdown;
+  /**
+   * Check that one input value is finite and above zero.
+   *
+   * @param value value to check
+   * @param description name and unit used in the error message
+   * @throws IllegalArgumentException if the value is not finite and positive
+   */
+  private static void requirePositive(double value, String description) {
+    if (!Double.isFinite(value) || value <= 0.0) {
+      throw new IllegalArgumentException(description + " must be finite and positive, but is " + value);
+    }
   }
 
   /**
@@ -199,234 +251,235 @@ public class GasLiftCalculator implements Serializable {
   }
 
   /**
-   * Calculates production rate at a given total GLR.
+   * Calculates the stable production rate at a given total GLR.
    *
    * <p>
-   * Uses iterative solution of the well flow equation with multiphase flow correlations.
+   * The well produces where the inflow pressure equals the pressure needed at the bottom of the tubing. At low rates
+   * gas slips past the liquid and the column gets heavy, so the two pressures can be equal at two rates. Only the
+   * higher rate is stable. The search therefore steps down from the open-flow rate until the inflow can carry the
+   * tubing, and then solves for the rate inside that step. A plain bisection over the full range can miss the higher
+   * rate and report a dead well.
    * </p>
    *
    * @param totalGLR total gas-liquid ratio (Sm3/Sm3)
-   * @return production rate (Sm3/day liquid)
+   * @return production rate (Sm3/day liquid), or zero if the well cannot flow
    */
   private double calculateProductionAtGLR(double totalGLR) {
-    // Iterative solution: find flow rate where IPR and VLP intersect
-
-    double tolerance = 0.01; // 1% tolerance
-    int maxIterations = 100;
-
-    double qMin = 0.0;
-    double qMax = productivityIndex * reservoirPressure; // Maximum theoretical
-
-    for (int iter = 0; iter < maxIterations; iter++) {
-      double qTest = (qMin + qMax) / 2.0;
-
-      // Calculate BHP from IPR
-      double pwfIPR = reservoirPressure - qTest / productivityIndex;
-
-      // Calculate BHP from VLP (outflow)
-      double pwfVLP = calculateBHPfromVLP(qTest, totalGLR);
-
-      if (Math.abs(pwfIPR - pwfVLP) < tolerance * reservoirPressure) {
-        // Check if solution is physical
-        if (pwfIPR > wellheadPressure && pwfIPR < reservoirPressure) {
-          return qTest;
-        }
+    double tooHighRate = productivityIndex * reservoirPressure; // open-flow rate
+    double rateStep = tooHighRate / BRACKET_STEPS;
+    double lowestRate = tooHighRate * LOWEST_RATE_FRACTION;
+    while (tooHighRate > lowestRate) {
+      // Equal steps, then shorter and shorter ones, because a weak well can flow in a narrow range of low rates only.
+      double rate = Math.max(tooHighRate - rateStep, tooHighRate * LOW_RATE_STEP_RATIO);
+      double inflowPressure = calculateInflowPressure(rate);
+      if (calculateBHPfromVLP(rate, totalGLR, inflowPressure) <= inflowPressure) {
+        return solveOperatingRate(rate, tooHighRate, totalGLR);
       }
+      tooHighRate = rate;
+    }
+    return 0.0;
+  }
 
-      if (pwfIPR > pwfVLP) {
-        qMin = qTest; // Need higher rate
+  /**
+   * Finds the operating rate between a rate the well can carry and a rate it cannot carry.
+   *
+   * <p>
+   * Uses the Illinois method: a straight line between the two ends gives the next rate, which then replaces the end
+   * with the same sign. When one end stays in place twice, its pressure difference is halved, so that both ends move.
+   * The solution always stays between the two ends, and it needs far fewer tubing calculations than bisection.
+   * </p>
+   *
+   * @param carriedRate rate with a pressure surplus (Sm3/day)
+   * @param tooHighRate rate with a pressure deficit (Sm3/day)
+   * @param totalGLR total gas-liquid ratio (Sm3/Sm3)
+   * @return operating rate (Sm3/day liquid)
+   * @throws IllegalStateException if the operating point is not found
+   */
+  private double solveOperatingRate(double carriedRate, double tooHighRate, double totalGLR) {
+    double low = carriedRate;
+    double high = tooHighRate;
+    double lowSurplus = calculatePressureSurplus(low, totalGLR);
+    double highSurplus = calculatePressureSurplus(high, totalGLR);
+    int unchangedEnd = 0; // 1 when the low end was kept in the last step, -1 when the high end was kept
+    for (int iteration = 0; iteration < MAX_SOLVER_ITERATIONS; iteration++) {
+      double rate = (low * highSurplus - high * lowSurplus) / (highSurplus - lowSurplus);
+      double surplus = calculatePressureSurplus(rate, totalGLR);
+      if (Math.abs(surplus) < PRESSURE_TOLERANCE_BAR) {
+        return rate;
+      }
+      if (surplus > 0.0) {
+        low = rate;
+        lowSurplus = surplus;
+        highSurplus = unchangedEnd == -1 ? 0.5 * highSurplus : highSurplus;
+        unchangedEnd = -1;
       } else {
-        qMax = qTest; // Need lower rate
+        high = rate;
+        highSurplus = surplus;
+        lowSurplus = unchangedEnd == 1 ? 0.5 * lowSurplus : lowSurplus;
+        unchangedEnd = 1;
       }
     }
+    throw new IllegalStateException("No operating point found for a gas-liquid ratio of " + totalGLR + " Sm3/Sm3");
+  }
 
-    return qMax; // Return best estimate
+  /**
+   * Calculates the bottom-hole pressure that the reservoir delivers at a given rate.
+   *
+   * @param liquidRate liquid rate (Sm3/day)
+   * @return inflow pressure (bara)
+   */
+  private double calculateInflowPressure(double liquidRate) {
+    return reservoirPressure - liquidRate / productivityIndex;
+  }
+
+  /**
+   * Calculates how much the inflow pressure exceeds the pressure the tubing needs.
+   *
+   * @param liquidRate liquid rate (Sm3/day)
+   * @param totalGLR total gas-liquid ratio (Sm3/Sm3)
+   * @return inflow pressure minus tubing pressure at the bottom of the well (bar)
+   */
+  private double calculatePressureSurplus(double liquidRate, double totalGLR) {
+    return calculateInflowPressure(liquidRate) - calculateBHPfromVLP(liquidRate, totalGLR, Double.POSITIVE_INFINITY);
   }
 
   /**
    * Calculates bottom-hole pressure from VLP (vertical lift performance).
    *
    * <p>
-   * Uses simplified multiphase flow correlation based on Hagedorn-Brown with modifications for gas lift.
+   * The pressure only increases on the way down. When only the sign of the pressure difference matters, the integration
+   * can stop at the inflow pressure, because the rate is then already known to be too high. This skips most of the work
+   * for the high trial rates.
    * </p>
    *
    * @param liquidRate liquid rate (Sm3/day)
    * @param totalGLR total GLR (Sm3/Sm3)
-   * @return bottom-hole pressure (bara)
+   * @param pressureLimit pressure at which the integration can stop (bara)
+   * @return bottom-hole pressure (bara), or the first pressure above the limit
    */
-  private double calculateBHPfromVLP(double liquidRate, double totalGLR) {
-    // Discretize well into segments
-    int segments = 20;
-    double segmentLength = wellDepth / segments;
-
+  private double calculateBHPfromVLP(double liquidRate, double totalGLR, double pressureLimit) {
+    double segmentLength = wellDepth / TUBING_SEGMENTS;
     double pressure = wellheadPressure;
-    double temperature = wellheadTemperature;
-    double tempGradient = (reservoirTemperature - wellheadTemperature) / wellDepth;
+    double temperatureGradient = (reservoirTemperature - wellheadTemperature) / wellDepth;
 
-    for (int i = 0; i < segments; i++) {
-      double depth = (i + 0.5) * segmentLength;
-      temperature = wellheadTemperature + tempGradient * depth;
-
-      // Calculate mixture properties at segment conditions
-      double avgDensity = calculateMixtureDensity(pressure, temperature, totalGLR);
-      double frictionGradient = calculateFrictionGradient(liquidRate, totalGLR, pressure, temperature);
-
-      // Pressure increase = hydrostatic + friction
-      double dP = (avgDensity * GRAVITY + frictionGradient) * segmentLength / 1e5; // bar
-      pressure += dP;
+    for (int i = 0; i < TUBING_SEGMENTS && pressure <= pressureLimit; i++) {
+      double temperature = wellheadTemperature + temperatureGradient * (i + 0.5) * segmentLength;
+      // Midpoint method: estimate the pressure in the middle of the segment and use the gradient there. The gas
+      // density changes a lot along the tubing, so the gradient at the top does not represent the whole segment.
+      double topGradient = calculatePressureGradient(liquidRate, totalGLR, pressure, temperature);
+      double middlePressure = pressure + 0.5 * topGradient * segmentLength;
+      pressure += calculatePressureGradient(liquidRate, totalGLR, middlePressure, temperature) * segmentLength;
     }
-
     return pressure;
   }
 
   /**
-   * Calculates mixture density at given conditions.
+   * Calculates the total pressure gradient, hydrostatic plus friction, at local conditions.
    *
+   * @param liquidRate liquid rate (Sm3/day)
+   * @param totalGLR total GLR (Sm3/Sm3)
    * @param pressure pressure (bara)
    * @param temperature temperature (K)
-   * @param totalGLR total GLR (Sm3/Sm3)
-   * @return mixture density (kg/m³)
+   * @return pressure gradient (bar/m), positive downwards
    */
-  private double calculateMixtureDensity(double pressure, double temperature, double totalGLR) {
-    // Oil density (simplified - no pressure correction)
-    double oilDensity = oilDensityStd * (1 - 0.0005 * (temperature - STANDARD_TEMPERATURE));
-
-    // Gas density from ideal gas law with Z-factor
+  private double calculatePressureGradient(double liquidRate, double totalGLR, double pressure, double temperature) {
     double zFactor = calculateZfactor(pressure, temperature);
-    double gasDensity = pressure * 1e5 * gasMolecularWeight / (zFactor * GAS_CONSTANT * temperature * 1000.0);
+    double gasDensity = calculateGasDensity(pressure, temperature, zFactor);
+    double liquidDensity = calculateLiquidDensity(temperature);
 
-    // In-situ GLR (gas expands at lower pressure)
-    double gasVolumeRatio = STANDARD_PRESSURE / pressure * temperature / STANDARD_TEMPERATURE * zFactor;
-    double insituGLR = totalGLR * gasVolumeRatio;
+    double area = Math.PI * tubingID * tubingID / 4.0;
+    double liquidVelocity = liquidRate / SECONDS_PER_DAY / area;
+    double gasVelocity = liquidVelocity * totalGLR * calculateGasVolumeFactor(pressure, temperature, zFactor);
 
-    // Liquid holdup (simplified correlation)
-    double liquidHoldup = calculateLiquidHoldup(insituGLR);
-
-    // Water contribution
-    double liquidDensity = (1 - waterCut) * oilDensity + waterCut * waterDensity;
-
-    // Mixture density
-    return liquidHoldup * liquidDensity + (1 - liquidHoldup) * gasDensity;
+    double holdup = calculateLiquidHoldup(gasVelocity, liquidVelocity, liquidDensity, gasDensity, pressure);
+    double mixtureDensity = holdup * liquidDensity + (1.0 - holdup) * gasDensity;
+    double mixtureViscosity = holdup * LIQUID_VISCOSITY + (1.0 - holdup) * GAS_VISCOSITY;
+    double friction = calculateFrictionGradient(liquidVelocity + gasVelocity, mixtureDensity, mixtureViscosity);
+    return (mixtureDensity * GRAVITY + friction) / 1.0e5;
   }
 
   /**
-   * Calculates Z-factor using Standing-Katz correlation (simplified).
+   * Calculates liquid density with a simple thermal expansion of the oil.
+   *
+   * @param temperature temperature (K)
+   * @return density of the oil and water mixture (kg/m³)
+   */
+  private double calculateLiquidDensity(double temperature) {
+    double oilDensity = oilDensityStd * (1 - 0.0005 * (temperature - STANDARD_TEMPERATURE));
+    return (1 - waterCut) * oilDensity + waterCut * waterDensity;
+  }
+
+  /**
+   * Calculates gas density from the real gas law.
+   *
+   * @param pressure pressure (bara)
+   * @param temperature temperature (K)
+   * @param zFactor gas compressibility factor
+   * @return gas density (kg/m³)
+   */
+  private double calculateGasDensity(double pressure, double temperature, double zFactor) {
+    return pressure * 1e5 * gasMolecularWeight / (zFactor * GAS_CONSTANT * temperature * 1000.0);
+  }
+
+  /**
+   * Calculates the volume that one standard cubic metre of gas takes at local conditions.
+   *
+   * @param pressure pressure (bara)
+   * @param temperature temperature (K)
+   * @param zFactor gas compressibility factor
+   * @return gas volume factor (m³/Sm³)
+   */
+  private static double calculateGasVolumeFactor(double pressure, double temperature, double zFactor) {
+    return STANDARD_PRESSURE / pressure * temperature / STANDARD_TEMPERATURE * zFactor;
+  }
+
+  /**
+   * Calculates the gas compressibility factor with the Hall-Yarborough correlation.
    *
    * @param pressure pressure (bara)
    * @param temperature temperature (K)
    * @return Z-factor
    */
-  private double calculateZfactor(double pressure, double temperature) {
-    // Simplified: assume pseudo-critical properties for natural gas
-    double ppc = 46.0; // bara
-    double tpc = 190.0; // K
-
-    double ppr = pressure / ppc;
-    double tpr = temperature / tpc;
-
-    // Hall-Yarborough correlation (simplified)
-    double z = 1.0;
-    if (ppr > 0.1) {
-      z = 0.27 * ppr / (tpr * calculateHallYarboroughY(ppr, tpr));
-      if (z < 0.3 || z > 2.0) {
-        z = 1.0 - 0.3 * ppr / tpr; // Fallback to simple correlation
-      }
-    }
-
-    return Math.max(0.3, Math.min(z, 1.5));
+  static double calculateZfactor(double pressure, double temperature) {
+    return ZFactorCorrelations.hallYarborough(temperature / PSEUDO_CRITICAL_TEMPERATURE,
+        pressure / PSEUDO_CRITICAL_PRESSURE);
   }
 
   /**
-   * Hall-Yarborough Y function (simplified).
+   * Calculates liquid holdup with the Woldesemayat-Ghajar drift-flux correlation.
    *
-   * @param ppr pseudo-reduced pressure
-   * @param tpr pseudo-reduced temperature
-   * @return Y parameter
-   */
-  private double calculateHallYarboroughY(double ppr, double tpr) {
-    // Simplified iterative solution
-    double t = 1.0 / tpr;
-    double y = 0.1;
-
-    for (int i = 0; i < 10; i++) {
-      double f = -0.06125 * ppr * t * Math.exp(-1.2 * (1 - t) * (1 - t))
-          + (y + y * y + y * y * y - y * y * y * y) / Math.pow(1 - y, 3)
-          - (14.76 * t - 9.76 * t * t + 4.58 * t * t * t) * y * y
-          + (90.7 * t - 242.2 * t * t + 42.4 * t * t * t) * Math.pow(y, 2.18 + 2.82 * t);
-
-      double df = (1 + 4 * y + 4 * y * y - 4 * y * y * y + y * y * y * y) / Math.pow(1 - y, 4)
-          - 2 * (14.76 * t - 9.76 * t * t + 4.58 * t * t * t) * y
-          + (2.18 + 2.82 * t) * (90.7 * t - 242.2 * t * t + 42.4 * t * t * t) * Math.pow(y, 1.18 + 2.82 * t);
-
-      if (Math.abs(df) < 1e-10) {
-        break;
-      }
-      y = y - f / df;
-      y = Math.max(0.01, Math.min(y, 0.99));
-    }
-
-    return Math.max(0.01, y);
-  }
-
-  /**
-   * Calculates liquid holdup using simplified drift-flux correlation.
+   * <p>
+   * The holdup goes to one without gas. It approaches the volume fraction of the flowing liquid when the gas velocity
+   * is much higher than the drift velocity.
+   * </p>
    *
-   * @param insituGLR in-situ gas-liquid ratio (m³/m³)
+   * @param gasVelocity superficial gas velocity (m/s)
+   * @param liquidVelocity superficial liquid velocity (m/s)
+   * @param liquidDensity liquid density (kg/m³)
+   * @param gasDensity gas density (kg/m³)
+   * @param pressure pressure (bara)
    * @return liquid holdup (fraction)
    */
-  private double calculateLiquidHoldup(double insituGLR) {
-    // Superficial velocity ratio
-    double vsg = insituGLR / (1 + insituGLR);
-
-    // Drift-flux correlation (simplified Zuber-Findlay)
-    double c0 = 1.2; // Distribution coefficient
-    double vd = 0.35; // Drift velocity coefficient
-
-    double holdup = (1 - vsg) / (c0 + vd * (1 - vsg));
-
-    return Math.max(0.05, Math.min(holdup, 0.95));
+  double calculateLiquidHoldup(double gasVelocity, double liquidVelocity, double liquidDensity, double gasDensity,
+      double pressure) {
+    return 1.0 - VoidFractionCorrelations.woldesemayatGhajar(gasVelocity, liquidVelocity, liquidDensity, gasDensity,
+        INTERFACIAL_TENSION, tubingID, VERTICAL_INCLINATION_DEG, pressure);
   }
 
   /**
-   * Calculates friction pressure gradient.
+   * Calculates friction pressure gradient for the gas and liquid mixture.
    *
-   * @param liquidRate liquid rate (Sm3/day)
-   * @param totalGLR total GLR (Sm3/Sm3)
-   * @param pressure pressure (bara)
-   * @param temperature temperature (K)
+   * @param mixtureVelocity sum of the superficial gas and liquid velocities (m/s)
+   * @param mixtureDensity mixture density (kg/m³)
+   * @param mixtureViscosity mixture viscosity (Pa·s)
    * @return friction gradient (Pa/m)
    */
-  private double calculateFrictionGradient(double liquidRate, double totalGLR, double pressure, double temperature) {
-    // Convert to m³/s
-    double qLiquid = liquidRate / 86400.0;
-
-    // Cross-sectional area
-    double area = Math.PI * tubingID * tubingID / 4.0;
-
-    // Superficial velocities
-    double vsl = qLiquid / area;
-
-    double gasVolumeRatio = STANDARD_PRESSURE / pressure * temperature / STANDARD_TEMPERATURE;
-    double qGas = qLiquid * totalGLR * gasVolumeRatio / 86400.0;
-    double vsg = qGas / area;
-
-    double vmix = vsl + vsg;
-
-    // Mixture viscosity (simplified)
-    double liquidVisc = 0.001; // Pa·s (1 cP)
-    double gasVisc = 0.00002; // Pa·s (0.02 cP)
-    double liquidHoldup = calculateLiquidHoldup(totalGLR * gasVolumeRatio);
-    double mixVisc = liquidHoldup * liquidVisc + (1 - liquidHoldup) * gasVisc;
-
-    // Reynolds number
-    double mixDensity = calculateMixtureDensity(pressure, temperature, totalGLR);
-    double reynolds = mixDensity * vmix * tubingID / mixVisc;
-
-    // Friction factor (Colebrook-White)
-    double frictionFactor = calculateFrictionFactor(reynolds);
-
-    // Friction gradient
-    return frictionFactor * mixDensity * vmix * vmix / (2.0 * tubingID);
+  private double calculateFrictionGradient(double mixtureVelocity, double mixtureDensity, double mixtureViscosity) {
+    if (mixtureVelocity <= 0.0) {
+      return 0.0;
+    }
+    double reynolds = mixtureDensity * mixtureVelocity * tubingID / mixtureViscosity;
+    return calculateFrictionFactor(reynolds) * mixtureDensity * mixtureVelocity * mixtureVelocity / (2.0 * tubingID);
   }
 
   /**
@@ -494,6 +547,8 @@ public class GasLiftCalculator implements Serializable {
     // Safety factor for valve setting
     double safetyFactor = 0.9;
 
+    double productionGradient = calculateAverageProductionGradient();
+
     double currentDepth = 0.0;
     int valveNumber = 0;
 
@@ -512,7 +567,6 @@ public class GasLiftCalculator implements Serializable {
         currentDepth = valveDepth;
       } else {
         // Subsequent valves: spaced based on production gradient
-        double productionGradient = calculateAverageFluidDensity(formationGOR) * GRAVITY / 1e5;
         double availablePressure = surfaceInjPressure * safetyFactor - valvePressureDrop * (valveNumber - 1);
 
         double nextValveDepth = currentDepth
@@ -543,15 +597,21 @@ public class GasLiftCalculator implements Serializable {
   }
 
   /**
-   * Calculates average fluid density for gradient estimation.
+   * Calculates the flowing pressure gradient of the well without lift gas, at average pressure and temperature.
    *
-   * @param glr gas-liquid ratio (Sm3/Sm3)
-   * @return average density (kg/m³)
+   * <p>
+   * The holdup depends on the rate. The natural rate is used when the well flows by itself, otherwise the best rate
+   * with gas lift.
+   * </p>
+   *
+   * @return flowing gradient (bar/m)
    */
-  private double calculateAverageFluidDensity(double glr) {
-    double avgPressure = (wellheadPressure + reservoirPressure) / 2.0;
-    double avgTemperature = (wellheadTemperature + reservoirTemperature) / 2.0;
-    return calculateMixtureDensity(avgPressure, avgTemperature, glr);
+  private double calculateAverageProductionGradient() {
+    double naturalRate = performanceCurve.get(0).productionRate;
+    double rate = naturalRate > 0.0 ? naturalRate : maxProductionRate;
+    double averagePressure = (wellheadPressure + reservoirPressure) / 2.0;
+    double averageTemperature = (wellheadTemperature + reservoirTemperature) / 2.0;
+    return calculatePressureGradient(rate, formationGOR, averagePressure, averageTemperature);
   }
 
   /**
@@ -708,9 +768,10 @@ public class GasLiftCalculator implements Serializable {
   }
 
   /**
-   * Sets formation GOR.
+   * Sets formation gas per volume of produced liquid.
    *
-   * @param gor formation GOR (Sm3/Sm3)
+   * @param gor formation gas (Sm3 gas per Sm3 liquid, oil plus water); at a water cut above zero, use the gas-oil ratio
+   * times (1 - water cut)
    * @return this for chaining
    */
   public GasLiftCalculator setFormationGOR(double gor) {
@@ -761,13 +822,13 @@ public class GasLiftCalculator implements Serializable {
   public static class GasLiftResult implements Serializable {
     private static final long serialVersionUID = 1L;
 
-    /** Natural flow rate without gas lift (Sm3/day). */
+    /** Natural liquid rate without gas lift, equal to the first point of the performance curve (Sm3/day). */
     public double naturalFlowRate;
 
     /** Optimal total GLR (Sm3/Sm3). */
     public double optimalGLR;
 
-    /** Oil production rate at optimal GLR (Sm3/day). */
+    /** Liquid rate (oil plus water) at optimal GLR, in Sm3/day. Multiply by (1 - water cut) to get the oil rate. */
     public double oilRateAtOptimal;
 
     /** Gas injection rate at optimal (MSm3/day). */
@@ -798,9 +859,9 @@ public class GasLiftCalculator implements Serializable {
     }
 
     /**
-     * Gets oil rate at optimal GLR.
+     * Gets the liquid rate (oil plus water) at optimal GLR. Multiply by (1 - water cut) to get the oil rate.
      *
-     * @return oil rate (Sm3/day)
+     * @return liquid rate (Sm3/day)
      */
     public double getOilRate() {
       return oilRateAtOptimal;
@@ -840,7 +901,7 @@ public class GasLiftCalculator implements Serializable {
       sb.append("======================\n");
       sb.append(String.format("Natural flow rate: %.1f Sm3/day%n", naturalFlowRate));
       sb.append(String.format("Optimal GLR: %.1f Sm3/Sm3%n", optimalGLR));
-      sb.append(String.format("Oil rate at optimal: %.1f Sm3/day%n", oilRateAtOptimal));
+      sb.append(String.format("Liquid rate at optimal: %.1f Sm3/day%n", oilRateAtOptimal));
       sb.append(String.format("Injection rate: %.3f MSm3/day%n", injectionRateAtOptimal));
       sb.append(String.format("Compression power: %.1f kW%n", compressionPower));
       sb.append(String.format("Lift increase: %.1f%%%n", liftIncrease));
@@ -890,7 +951,7 @@ public class GasLiftCalculator implements Serializable {
     /** Injection GLR (Sm3/Sm3). */
     public double injectionGLR;
 
-    /** Production rate (Sm3/day). */
+    /** Liquid production rate, oil plus water (Sm3/day). */
     public double productionRate;
 
     /** Injection rate (MSm3/day). */

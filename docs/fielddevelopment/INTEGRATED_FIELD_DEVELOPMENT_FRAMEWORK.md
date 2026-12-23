@@ -1572,6 +1572,31 @@ each topic maps to NeqSim capabilities:
 
 ---
 
+### Gas-lift rate and basis
+
+`GasLiftCalculator` integrates the tubing from the wellhead down with local gas density, a drift-flux
+holdup (Woldesemayat and Ghajar, 2007) and friction from both gas and liquid. More lift gas makes the
+column lighter but adds friction, so the performance curve has a maximum.
+
+- All rates are liquid rates, oil plus water. Multiply by (1 - water cut) to get oil.
+- All gas-liquid ratios, including `setFormationGOR`, are Sm³ gas per Sm³ liquid.
+- The natural rate is the first point of the same curve, so `liftIncrease` shows the effect of lift gas only.
+- A well that cannot flow has rate zero. Input without physical meaning, such as zero tubing diameter, is refused.
+- All gas is treated as free gas, and lift gas enters at the bottom of the tubing.
+
+Rates in Sm³/d of liquid for the default input (250 bara reservoir, 20 bara wellhead, 3000 m, 30% water cut).
+The comparison is `PipeBeggsAndBrills` with an SRK flash along the tubing.
+
+| Tubing | GLR | `GasLiftCalculator` | `PipeBeggsAndBrills` |
+|---|---:|---:|---:|
+| 100 mm | 480 | 619 | 588 |
+| 100 mm | 2000 | 433 | 405 |
+| 50 mm | 480 | 215 | 193 |
+| 50 mm | 2000 | 107 | 95 |
+
+Without lift gas (GLR 100) the difference is larger, 456 against 380 for 100 mm tubing, because some of the
+formation gas is dissolved in the oil. Use a rigorous tubing model for design.
+
 ### Gas-lift compressor power
 
 The gas-lift screen assumes a 5 bara supply unless specified. Set

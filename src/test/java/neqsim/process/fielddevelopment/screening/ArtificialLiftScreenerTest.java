@@ -320,21 +320,27 @@ class ArtificialLiftScreenerTest {
         .setFormationGOR(119.0).setOilViscosity(0.38, "cP").setGasLiftAvailable(true).setElectricityAvailable(true)
         .setGasLiftPressure(145.0).setElectricityPower(1800.0).setOilPrice(75.0);
     MethodResult lift = liftResult();
+    double liftGasMSm3PerDay = new GasLiftCalculator().setReservoirPressure(245.0, "bara")
+        .setReservoirTemperature(82.0, "C").setWellheadPressure(18.0, "bara").setWellDepth(2738.0, "m")
+        .setProductivityIndex(11.8).setOilGravity(37.6, "API").setWaterCut(0.6).setFormationGOR(119.0)
+        .setInjectionPressure(145.0, "bara").calculate().injectionRateAtOptimal;
+    assertTrue(liftGasMSm3PerDay > 0.0);
     SystemSrkEos gas = new SystemSrkEos(313.15, 5.0);
     gas.addComponent("methane", 0.88);
     gas.addComponent("ethane", 0.08);
     gas.addComponent("propane", 0.04);
     gas.setMixingRule("classic");
     Stream feed = new Stream("lift gas", gas);
-    feed.setFlowRate(640000.0, "Sm3/day");
+    feed.setFlowRate(liftGasMSm3PerDay * 1.0e6, "Sm3/day");
     feed.run();
     Compressor compressor = new Compressor("lift compressor", feed);
     compressor.setOutletPressure(145.0);
     compressor.setIsentropicEfficiency(0.75);
     compressor.run();
-    // Allow 5% for the rounded injection rate, fixed heat capacity ratio and real-gas effects.
+    // Allow 5% for the fixed heat capacity ratio and real-gas effects.
     double referenceKw = compressor.getPower() / 1000.0;
-    assertTrue(referenceKw > 5000.0 && referenceKw < 5300.0);
+    double referenceKwPerMSm3PerDay = referenceKw / liftGasMSm3PerDay;
+    assertTrue(referenceKwPerMSm3PerDay > 7800.0 && referenceKwPerMSm3PerDay < 8300.0);
     assertEquals(referenceKw, lift.powerConsumption, 0.05 * referenceKw);
 
     // A higher supply pressure changes compression and daily electricity cost only.
@@ -343,5 +349,21 @@ class ArtificialLiftScreenerTest {
     assertEquals(lift.productionRate, boosted.productionRate, 1e-9);
     assertTrue(boosted.powerConsumption > 0.0 && boosted.powerConsumption < lift.powerConsumption);
     assertEquals((lift.powerConsumption - boosted.powerConsumption) * 24 * 0.10, lift.opex - boosted.opex, 1e-6);
+  }
+
+  /** Invalid gas lift input must not stop the screening of the other methods. */
+  @Test
+  void invalidGasLiftInputIsReportedForGasLiftOnly() {
+    screener.setGasLiftAvailable(true);
+    screener.setElectricityAvailable(true);
+    screener.setTubingID(0.0);
+
+    ScreeningResult result = screener.screen();
+
+    MethodResult gasLift = result.getAllMethods().stream().filter(method -> method.method == LiftMethod.GAS_LIFT)
+        .findFirst().orElseThrow();
+    assertFalse(gasLift.feasible);
+    assertTrue(gasLift.infeasibilityReason.contains("Tubing inner diameter"));
+    assertTrue(result.getAllMethods().size() > 1);
   }
 }

@@ -628,23 +628,37 @@ Map<String, String> recommendations = alScreener.screen();
 ## Gas Lift Design
 
 ```java
-GasLiftCalculator gasLift = new GasLiftCalculator();
-gasLift.setWellDepth(3000.0);
-gasLift.setReservoirPressure(250.0);
-gasLift.setProductionRate(5000.0);
-gasLift.setGLR(500.0);                    // Sm3/Sm3
-gasLift.setInjectionPressure(150.0);      // bara
+GasLiftCalculator gasLift = new GasLiftCalculator()
+    .setReservoirPressure(250.0, "bara").setWellheadPressure(20.0, "bara")
+    .setWellDepth(3000.0, "m").setTubingID(0.1, "m")
+    .setProductivityIndex(5.0)               // Sm3 liquid/d/bar
+    .setWaterCut(0.3)
+    .setFormationGOR(100.0)                  // Sm3 gas per Sm3 LIQUID: GOR * (1 - water cut)
+    .setInjectionPressure(150.0, "bara");
 
-double optimalGLR = gasLift.calculateOptimalGLR();
-double injectionRate = gasLift.calculateInjectionRate();
+GasLiftCalculator.GasLiftResult lift = gasLift.calculate();
+double optimalGLR = lift.optimalGLR;                      // Sm3 gas per Sm3 liquid
+double liquidRate = lift.oilRateAtOptimal;                // Sm3/d, oil PLUS water
+double oilRate = liquidRate * (1.0 - 0.3);                // Sm3/d
+double liftGas = lift.injectionRateAtOptimal * 1.0e6;     // Sm3/d
 
 // Multi-well gas lift optimization
+double[] gasRates = lift.performanceCurve.stream().mapToDouble(point -> point.injectionRate * 1.0e6).toArray();
+double[] oilRates = lift.performanceCurve.stream().mapToDouble(point -> point.productionRate * (1.0 - 0.3)).toArray();
+
 GasLiftOptimizer optimizer = new GasLiftOptimizer();
-optimizer.addWell(well1, gasLift1);
-optimizer.addWell(well2, gasLift2);
-optimizer.setTotalGasAvailable(500000.0);  // Sm3/d
-Map<String, Double> allocation = optimizer.optimize();
+optimizer.addWell("P1", new GasLiftOptimizer.PerformanceCurve(gasRates, oilRates), 200000.0); // max Sm3/d
+optimizer.addWell("P2", 200.0, 450.0, 150000.0, 250000.0); // natural, max oil, best gas, max gas (Sm3/d)
+optimizer.setAvailableGas(300000.0, "Sm3/d");
+
+GasLiftOptimizer.AllocationResult allocation = optimizer.optimize();
+double gasToP1 = allocation.getAllocation("P1").gasRate;  // Sm3/d
+double totalOil = allocation.totalOilRate;                // Sm3/d
 ```
+
+The calculator is a screening model: all gas is free gas and lift gas enters at the bottom of the tubing.
+Too much gas adds friction, so the rate has a maximum. For a design, check the point with
+`PipeBeggsAndBrills` or a network tubing.
 
 > For a *choke-back / open-up* decision across a well fleet under **multiple** shared
 > facility ceilings (gas handling + produced-water/PWRI + lift-gas budget) with discrete

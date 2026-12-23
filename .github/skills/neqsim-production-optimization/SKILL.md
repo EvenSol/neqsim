@@ -417,29 +417,39 @@ gas lift. The two-fluid model gave BHP within 4.3 % of Beggs & Brill tubing ΔP 
 ### Single Well
 
 ```java
-GasLiftCalculator glCalc = new GasLiftCalculator();
-glCalc.setWellDepth(3000.0);          // m
-glCalc.setReservoirPressure(250.0);   // bara
-glCalc.setProductionRate(5000.0);     // boe/d
-glCalc.setGLR(500.0);                // Sm3/Sm3
-glCalc.setInjectionPressure(150.0);   // bara
+GasLiftCalculator glCalc = new GasLiftCalculator()
+    .setReservoirPressure(250.0, "bara").setWellheadPressure(20.0, "bara")
+    .setWellDepth(3000.0, "m").setTubingID(0.1, "m")
+    .setProductivityIndex(5.0)               // Sm3 liquid/d/bar
+    .setWaterCut(0.3)
+    .setFormationGOR(100.0)                  // Sm3 gas per Sm3 LIQUID: GOR * (1 - water cut)
+    .setInjectionPressure(150.0, "bara");
 
-double optimalGLR = glCalc.calculateOptimalGLR();
-double gasRate = glCalc.calculateInjectionRate();  // Sm3/d
+GasLiftCalculator.GasLiftResult lift = glCalc.calculate();
+double optimalGLR = lift.optimalGLR;                      // Sm3 gas per Sm3 liquid
+double liquidRate = lift.oilRateAtOptimal;                // Sm3/d, oil PLUS water
+double oilRate = liquidRate * (1.0 - 0.3);                // Sm3/d
+double liftGas = lift.injectionRateAtOptimal * 1.0e6;     // Sm3/d
 ```
+
+The calculator is a screening model: all gas is free gas and lift gas enters at the bottom of the tubing.
+Too much gas adds friction, so the rate has a maximum. For a design, check the point with
+`PipeBeggsAndBrills` or a network tubing.
 
 ### Multi-Well Allocation
 
 ```java
-GasLiftOptimizer optimizer = new GasLiftOptimizer();
-optimizer.addWell("P1", well1, glCalc1);
-optimizer.addWell("P2", well2, glCalc2);
-optimizer.addWell("P3", well3, glCalc3);
-optimizer.setTotalGasAvailable(500000.0);  // Sm3/d field gas supply
+double[] gasRates = lift.performanceCurve.stream().mapToDouble(point -> point.injectionRate * 1.0e6).toArray();
+double[] oilRates = lift.performanceCurve.stream().mapToDouble(point -> point.productionRate * (1.0 - 0.3)).toArray();
 
-Map<String, Double> allocation = optimizer.optimize();
-// Returns optimal gas injection rate per well
-double totalOilGain = optimizer.getTotalOilGain();
+GasLiftOptimizer optimizer = new GasLiftOptimizer();
+optimizer.addWell("P1", new GasLiftOptimizer.PerformanceCurve(gasRates, oilRates), 200000.0); // max Sm3/d
+optimizer.addWell("P2", 200.0, 450.0, 150000.0, 250000.0); // natural, max oil, best gas, max gas (Sm3/d)
+optimizer.setAvailableGas(300000.0, "Sm3/d");
+
+GasLiftOptimizer.AllocationResult allocation = optimizer.optimize();
+double gasToP1 = allocation.getAllocation("P1").gasRate;  // Sm3/d
+double totalOil = allocation.totalOilRate;                // Sm3/d
 ```
 
 ### Choke + Lift-Gas Co-Optimization with Facility Constraints (strupe/øke lists)

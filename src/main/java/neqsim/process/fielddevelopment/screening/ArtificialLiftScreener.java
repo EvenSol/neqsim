@@ -375,7 +375,15 @@ public class ArtificialLiftScreener implements Serializable {
       calc.setCompressorSuctionPressure(gasLiftSuctionBara, "bara");
     }
 
-    GasLiftCalculator.GasLiftResult glResult = calc.calculate();
+    GasLiftCalculator.GasLiftResult glResult;
+    try {
+      glResult = calc.calculate();
+    } catch (IllegalArgumentException | IllegalStateException ex) {
+      // Keep the other lift methods in the screening and say why gas lift has no result.
+      result.feasible = false;
+      result.infeasibilityReason = "Gas lift could not be calculated: " + ex.getMessage();
+      return result;
+    }
 
     result.feasible = glResult.feasible;
     result.productionRate = glResult.oilRateAtOptimal;

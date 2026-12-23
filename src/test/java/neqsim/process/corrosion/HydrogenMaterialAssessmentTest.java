@@ -333,8 +333,8 @@ public class HydrogenMaterialAssessmentTest {
     assessment.evaluate();
 
     double df = assessment.getHydrogenDeratingFactor();
-    // X70 base factor 0.80, interpolated with 50% H2: 1 - 0.5*(1-0.80) = 0.90
-    assertEquals(0.90, df, 0.02, "X70 at 50% H2 derating should be ~0.90");
+    // ASME B31.12 Table IX-5A, up to 70 ksi and 2000 psig. It is not reduced for blends.
+    assertEquals(0.776, df, 1.0e-9, "X70 derating should be 0.776");
   }
 
   @Test
@@ -549,5 +549,58 @@ public class HydrogenMaterialAssessmentTest {
     assertNotNull(nelson, "Should expose Nelson curve assessment");
     // At 300°C + 10 bar H2 for carbon steel, should be above Nelson curve
     assertFalse(nelson.isBelowNelsonCurve(), "Should be above Nelson curve");
+  }
+
+  private static HydrogenMaterialAssessment pureHydrogen(double pressureBar) {
+    HydrogenMaterialAssessment assessment = new HydrogenMaterialAssessment();
+    assessment.setTotalPressureBar(pressureBar);
+    assessment.setH2MoleFractionGas(1.0);
+    return assessment;
+  }
+
+  private static boolean hasWarning(HydrogenMaterialAssessment assessment, String text) {
+    for (String warning : assessment.getWarnings()) {
+      if (warning.contains(text)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  @Test
+  void testDeratingFactorOutsideTableGivesWarning() {
+    HydrogenMaterialAssessment assessment = pureHydrogen(300.0);
+    assessment.setMaterialGrade("X52");
+    assessment.evaluate();
+    assertEquals(0.780, assessment.getHydrogenDeratingFactor(), 1.0e-9);
+    assertTrue(hasWarning(assessment, "outside ASME B31.12"));
+
+    assessment = pureHydrogen(100.0);
+    assessment.setSmysMPa(690.0);
+    assessment.evaluate();
+    assertEquals(0.694, assessment.getHydrogenDeratingFactor(), 1.0e-9);
+    assertTrue(hasWarning(assessment, "outside ASME B31.12"));
+  }
+
+  @Test
+  void testUnknownGradeGivesWarningUnlessStrengthIsGiven() {
+    HydrogenMaterialAssessment assessment = pureHydrogen(100.0);
+    assessment.setMaterialGrade("Steel type Q");
+    assessment.evaluate();
+    assertTrue(hasWarning(assessment, "is not a known grade"));
+
+    assessment.setSmysMPa(300.0);
+    assessment.setMaterialGrade("Steel type R");
+    assessment.evaluate();
+    assertFalse(hasWarning(assessment, "is not a known grade"));
+  }
+
+  @Test
+  void testYieldStrengthOfGrade() {
+    assertEquals(448.0, HydrogenMaterialAssessment.yieldStrengthOfGrade("Carbon Steel API 5L x65"), 1.0e-12);
+    assertEquals(550.0, HydrogenMaterialAssessment.yieldStrengthOfGrade("Super duplex"), 1.0e-12);
+    assertEquals(450.0, HydrogenMaterialAssessment.yieldStrengthOfGrade("22Cr duplex"), 1.0e-12);
+    assertTrue(Double.isNaN(HydrogenMaterialAssessment.yieldStrengthOfGrade("Carbon Steel")));
+    assertTrue(Double.isNaN(HydrogenMaterialAssessment.yieldStrengthOfGrade(null)));
   }
 }

@@ -40,6 +40,31 @@ invalidates the previous evaluation; call `evaluate()` before reading risk gette
 JSON export evaluate invalidated inputs automatically so reported risks match the current
 fluid. This remains categorical material screening, with no crack-growth or toughness model.
 
+### Yield strength and the hydrogen derating factor
+
+The sour service and hydrogen checks need the specified minimum yield strength. The review uses `smysMPa` from the
+service data if it is given, then the strength of the grade in the material name (for example 290 MPa for X42, 448 MPa
+for `Carbon Steel API 5L X65` and 170 MPa for 316L). If neither is found it assumes 450 MPa. The details
+`yieldStrength_MPa` and `yieldStrengthSource` show the value and whether it came from the input, the grade or the
+assumption.
+
+`hydrogenDeratingFactor` is the material performance factor Hf of ASME B31.12 Table IX-5A. `AsmeB3112MaterialFactor`
+holds the numbers for both this review and `HydrogenPipelineDesign`:
+
+| Yield strength up to | Up to 138 bar | 152 bar | 165 bar | 179 bar | 193 bar | 207 bar |
+|----------------------|---------------|---------|---------|---------|---------|---------|
+| 360 MPa (X52) | 1.000 | 0.954 | 0.910 | 0.880 | 0.840 | 0.780 |
+| 415 MPa (X60) | 0.874 | 0.834 | 0.796 | 0.770 | 0.734 | 0.682 |
+| 485 MPa (X70) | 0.776 | 0.742 | 0.706 | 0.684 | 0.652 | 0.606 |
+| 555 MPa (X80) | 0.694 | 0.662 | 0.632 | 0.610 | 0.584 | 0.542 |
+
+The factor is linear between the pressures and is the same for pure hydrogen and for blends. Below 10 % hydrogen it is
+1.0, because the standard does not apply there, which does not show that the steel is unaffected. The numbers come from
+public reproductions of the table. Check them against the edition of the standard that applies to the project.
+
+Outside the table the review uses the factor at its edge and adds a warning, while `HydrogenPipelineDesign` refuses the
+calculation. The factor is for steel pipelines and is not a design basis for stainless steel or for vessels.
+
 ## Core Classes
 
 | Class | Purpose |

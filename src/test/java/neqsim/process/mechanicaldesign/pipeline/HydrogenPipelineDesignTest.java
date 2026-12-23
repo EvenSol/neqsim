@@ -2,6 +2,7 @@ package neqsim.process.mechanicaldesign.pipeline;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -58,21 +59,24 @@ public class HydrogenPipelineDesignTest extends neqsim.NeqSimTest {
 
     design.setMaterialGrade("X65");
     design.calcDesign();
-    assertEquals(0.85, design.getHydrogenDeratingFactor(), 0.02);
+    assertEquals(0.776, design.getHydrogenDeratingFactor(), 1.0e-9);
   }
 
   @Test
   public void testPartialHydrogenBlend() {
-    // 20% hydrogen blend should have minimal derating
+    // ASME B31.12 does not reduce the effect for blends
     HydrogenPipelineDesign design = new HydrogenPipelineDesign(null);
     design.setMaterialGrade("X65");
     design.setDesignPressure(100.0);
     design.setHydrogenMoleFraction(0.20);
     design.calcDesign();
 
-    double factor = design.getHydrogenDeratingFactor();
-    assertTrue(factor > 0.90, "Partial blend should have derating > 0.90");
-    assertTrue(factor < 1.0, "Should still have some derating");
+    assertEquals(0.776, design.getHydrogenDeratingFactor(), 1.0e-9);
+
+    design.setHydrogenMoleFraction(0.09);
+    design.calcDesign();
+    assertEquals(1.0, design.getHydrogenDeratingFactor(), 1.0e-12);
+    assertTrue(design.getDesignResults().get("hydrogenDeratingFactorBasis").toString().startsWith("Not applied"));
   }
 
   @Test
@@ -103,5 +107,104 @@ public class HydrogenPipelineDesignTest extends neqsim.NeqSimTest {
     assertTrue(results.containsKey("requiredWallThickness_mm"));
     assertTrue(results.containsKey("designStandard"));
     assertEquals("ASME B31.12", results.get("designStandard"));
+  }
+
+  private static HydrogenPipelineDesign design(String grade, double hydrogenFraction, double pressureBara) {
+    HydrogenPipelineDesign design = new HydrogenPipelineDesign(null);
+    design.setOuterDiameter(0.508);
+    design.setMaterialGrade(grade);
+    design.setHydrogenMoleFraction(hydrogenFraction);
+    design.setDesignPressure(pressureBara);
+    return design;
+  }
+
+  @Test
+  public void testWallThicknessWithPublishedFactors() {
+    // Hand calculation: t = P D / (2 S F Hf) + 1 mm, with F = 0.5
+    String[] grades = {"X65", "X65", "X52", "X60", "X52"};
+    double[] fractions = {0.2, 1.0, 1.0, 1.0, 1.0};
+    double[] pressures = {100.0, 100.0, 200.0, 100.0, 100.0};
+    double[] expected = {15.6, 15.6, 35.9, 15.0, 15.2};
+    for (int i = 0; i < grades.length; i++) {
+      HydrogenPipelineDesign design = design(grades[i], fractions[i], pressures[i]);
+      design.calcDesign();
+      assertEquals(expected[i], design.getRequiredWallThickness(), 0.01 * expected[i]);
+      assertEquals(design.getRequiredWallThickness() / 1000.0, design.getWallThickness(), 1.0e-12);
+    }
+  }
+
+  @Test
+  public void testGradeSpellings() {
+    for (String text : new String[] {"X65", "x65", " API 5L X65 ", "API-5L-X65", "Grade X65", "L450", "X65 PSL2"}) {
+      HydrogenPipelineDesign design = design(text, 1.0, 100.0);
+      assertEquals("X65", design.getMaterialGrade());
+      assertEquals(448.0, design.getSmys(), 1.0e-12);
+    }
+    assertEquals(241.0, design("API 5L Grade B", 1.0, 100.0).getSmys(), 1.0e-12);
+  }
+
+  @Test
+  public void testX80HasItsOwnStrengthAndIsNotCompatible() {
+    HydrogenPipelineDesign design = design("X80", 0.5, 100.0);
+    design.calcDesign();
+    assertEquals(552.0, design.getSmys(), 1.0e-12);
+    assertFalse(design.isMaterialCompatible());
+  }
+
+  @Test
+  public void testUnknownGradeIsRefusedAndKeepsTheOldOne() {
+    HydrogenPipelineDesign design = design("X65", 1.0, 100.0);
+    for (String text : new String[] {"X100", "316L", "", null}) {
+      assertThrows(IllegalArgumentException.class, () -> design.setMaterialGrade(text));
+    }
+    assertEquals("X65", design.getMaterialGrade());
+    assertEquals(448.0, design.getSmys(), 1.0e-12);
+  }
+
+  @Test
+  public void testWrongInputIsRefusedAndClearsResults() {
+    for (double fraction : new double[] {20.0, -0.1, Double.NaN}) {
+      HydrogenPipelineDesign design = design("X52", 1.0, 100.0);
+      design.calcDesign();
+      design.setHydrogenMoleFraction(fraction);
+      assertThrows(IllegalArgumentException.class, design::calcDesign);
+      assertTrue(Double.isNaN(design.getRequiredWallThickness()));
+      assertFalse(design.isMaterialCompatible());
+    }
+    for (double pressure : new double[] {-10.0, 0.0, 210.0, Double.NaN}) {
+      assertThrows(IllegalArgumentException.class, () -> design("X52", 1.0, pressure).calcDesign());
+    }
+  }
+
+  @Test
+  public void testTemperatureFactorThickensWall() {
+    HydrogenPipelineDesign cold = design("X52", 1.0, 100.0);
+    cold.calcDesign();
+    HydrogenPipelineDesign hot = design("X52", 1.0, 100.0);
+    hot.setDesignTemperature(204.0);
+    hot.calcDesign();
+    assertEquals(0.90, hot.getTemperatureDeratingFactor(), 1.0e-12);
+    assertEquals((cold.getRequiredWallThickness() - 1.0) / 0.90, hot.getRequiredWallThickness() - 1.0, 1.0e-9);
+
+    hot.setDesignTemperature(250.0);
+    assertThrows(IllegalArgumentException.class, hot::calcDesign);
+  }
+
+  @Test
+  public void testPermeationFollowsSievertsLaw() {
+    HydrogenPipelineDesign pure = design("X52", 1.0, 100.0);
+    pure.calcDesign();
+    // 1.5e-4 exp(-39300 / (8.314 * 333.15)) mol/(m s MPa^0.5) * sqrt(10 MPa) / wall
+    double permeability = 1.5e-4 * Math.exp(-39300.0 / (8.314462618 * 333.15));
+    double expected = permeability * Math.sqrt(10.0) / (pure.getRequiredWallThickness() / 1000.0);
+    assertEquals(expected, pure.getPermeationRate(), 1.0e-9 * expected);
+
+    HydrogenPipelineDesign blend = design("X52", 0.25, 100.0);
+    blend.calcDesign();
+    assertEquals(0.5 * pure.getPermeationRate(), blend.getPermeationRate(), 1.0e-12 * expected);
+
+    HydrogenPipelineDesign none = design("X52", 0.0, 100.0);
+    none.calcDesign();
+    assertEquals(0.0, none.getPermeationRate(), 0.0);
   }
 }

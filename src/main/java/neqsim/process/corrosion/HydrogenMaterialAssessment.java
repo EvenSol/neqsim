@@ -4,6 +4,7 @@ import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -128,6 +129,12 @@ public class HydrogenMaterialAssessment implements Serializable {
   /** Specified minimum yield strength [MPa]. */
   private double smysMPa = 358.0;
 
+  /** Whether the yield strength was set directly, and not from the grade. */
+  private boolean yieldStrengthGiven = false;
+
+  /** Whether the yield strength was given or belongs to a known grade, and is not a leftover or default value. */
+  private boolean yieldStrengthKnown = true;
+
   /** Actual hardness [HRC], if known. -1 means unknown. */
   private double hardnessHRC = -1.0;
 
@@ -183,6 +190,14 @@ public class HydrogenMaterialAssessment implements Serializable {
 
   /** Maximum hardness for H2 service per ASME B31.12 [HRC]. */
   private static final double MAX_HARDNESS_H2 = 22.0;
+
+  /** Names of known grades. "SUPER DUPLEX" is before "DUPLEX", because the first match is used. */
+  private static final String[] GRADE_NAMES = {"X42", "X46", "X52", "X56", "X60", "X65", "X70", "X80", "SA-516-70",
+      "SA516-70", "SA-516-60", "SA516-60", "316L", "304L", "SUPER DUPLEX", "S32750", "DUPLEX", "S31803"};
+
+  /** Specified minimum yield strength of each grade in {@link #GRADE_NAMES} [MPa]. */
+  private static final double[] GRADE_YIELD_STRENGTH_MPA = {290.0, 317.0, 358.0, 386.0, 414.0, 448.0, 483.0, 552.0,
+      260.0, 260.0, 220.0, 220.0, 170.0, 170.0, 550.0, 550.0, 450.0, 450.0};
 
   /** Recommended material. */
   private String recommendedMaterial = "";
@@ -343,7 +358,12 @@ public class HydrogenMaterialAssessment implements Serializable {
   }
 
   /**
-   * Sets the material grade.
+   * Sets the material grade, and the yield strength when the grade is known.
+   *
+   * <p>
+   * For an unknown grade the yield strength stays as it was. {@link #evaluate()} adds a warning if it was not given
+   * with {@link #setSmysMPa(double)}.
+   * </p>
    *
    * @param grade material grade per API 5L or ASTM (e.g., "X42", "X52", "SA-516-70", "316L")
    */
@@ -360,6 +380,8 @@ public class HydrogenMaterialAssessment implements Serializable {
    */
   public void setSmysMPa(double smys) {
     this.smysMPa = smys;
+    this.yieldStrengthGiven = true;
+    this.yieldStrengthKnown = true;
     evaluated = false;
   }
 
@@ -491,11 +513,11 @@ public class HydrogenMaterialAssessment implements Serializable {
    * Assessment criteria:
    * </p>
    * <ul>
-   * <li>Maximum SMYS: 480 MPa (69.6 ksi) per Table IX-5A</li>
+   * <li>Maximum SMYS: 480 MPa (69.6 ksi)</li>
    * <li>Maximum hardness: 22 HRC per ASME B31.12</li>
    * <li>Design factor: 0.5 for hydrogen (vs 0.72 for natural gas)</li>
    * <li>PWHT required for weld joints</li>
-   * <li>Derating factor based on material grade and H2 fraction</li>
+   * <li>Derating factor based on yield strength and total pressure, from 10 % hydrogen</li>
    * </ul>
    */
   private void evaluateHydrogenEmbrittlement() {
@@ -504,6 +526,11 @@ public class HydrogenMaterialAssessment implements Serializable {
 
     // Calculate derating factor
     hydrogenDeratingFactor = calculateDeratingFactor();
+
+    if (!yieldStrengthKnown) {
+      warnings.add("Material '" + materialGrade + "' is not a known grade. A yield strength of " + smysMPa
+          + " MPa was assumed. Give the strength of the material.");
+    }
 
     // Assess SMYS limit
     boolean smysOk = smysMPa <= MAX_SMYS_H2;
@@ -738,33 +765,36 @@ public class HydrogenMaterialAssessment implements Serializable {
   }
 
   /**
-   * Calculates the hydrogen derating factor per ASME B31.12 Table IX-5A.
+   * Finds the hydrogen derating factor per ASME B31.12 Table IX-5A.
+   *
+   * <p>
+   * The table is for steel pipelines up to X80 and 3000 psig. This screening also covers other equipment, so a point
+   * outside the table does not stop the assessment. It gets the factor at the edge of the table and a warning, because
+   * the real factor is lower.
+   * </p>
    *
    * @return derating factor [0-1]
    */
   private double calculateDeratingFactor() {
-    double h2Frac = h2MoleFractionGas;
-    if (h2Frac < 0.1) {
+    if (h2MoleFractionGas < AsmeB3112MaterialFactor.MINIMUM_HYDROGEN_FRACTION) {
+      if (h2PartialPressureBar >= 0.1 && totalPressureBar > 0.0) {
+        warnings.add("Less than 10 % hydrogen: ASME B31.12 does not apply and the derating factor is set to 1.0. "
+            + "This does not show that the material is unaffected by hydrogen.");
+      }
       return 1.0;
     }
-
-    double baseFactor;
-    if (smysMPa <= 290.0) {
-      baseFactor = 1.0;
-    } else if (smysMPa <= 360.0) {
-      baseFactor = 0.95;
-    } else if (smysMPa <= 414.0) {
-      baseFactor = 0.90;
-    } else if (smysMPa <= 448.0) {
-      baseFactor = 0.85;
-    } else if (smysMPa <= 483.0) {
-      baseFactor = 0.80;
-    } else {
-      baseFactor = 0.70;
+    double strength = Math.min(smysMPa, AsmeB3112MaterialFactor.MAXIMUM_YIELD_STRENGTH_MPA);
+    double pressure = Math.min(Math.max(totalPressureBar, h2PartialPressureBar),
+        AsmeB3112MaterialFactor.MAXIMUM_PRESSURE_BAR);
+    if (strength < smysMPa || pressure < totalPressureBar) {
+      warnings.add("SMYS " + smysMPa + " MPa and " + totalPressureBar + " bar are outside ASME B31.12 Table IX-5A "
+          + "(555 MPa, 206.8 bar). The derating factor is for the edge of the table and is too high.");
     }
-
-    // Interpolate with H2 content
-    return 1.0 - h2Frac * (1.0 - baseFactor);
+    if (!(strength > 0.0) || !(pressure > 0.0)) {
+      warnings.add("The derating factor was not found, because the yield strength or the pressure is not positive.");
+      return Double.NaN;
+    }
+    return AsmeB3112MaterialFactor.materialFactor(strength, pressure);
   }
 
   /**
@@ -795,43 +825,35 @@ public class HydrogenMaterialAssessment implements Serializable {
     return "carbon_steel";
   }
 
-  /**
-   * Updates SMYS from material grade string.
-   */
+  /** Updates the yield strength from the material grade, and records whether the grade is known. */
   private void updateSmysFromGrade() {
-    if (materialGrade == null) {
-      return;
+    double gradeStrength = yieldStrengthOfGrade(materialGrade);
+    if (Double.isNaN(gradeStrength)) {
+      yieldStrengthKnown = yieldStrengthGiven;
+    } else {
+      smysMPa = gradeStrength;
+      yieldStrengthGiven = false;
+      yieldStrengthKnown = true;
     }
-    String grade = materialGrade.toUpperCase();
-    if (grade.contains("X42")) {
-      smysMPa = 290.0;
-    } else if (grade.contains("X46")) {
-      smysMPa = 317.0;
-    } else if (grade.contains("X52")) {
-      smysMPa = 358.0;
-    } else if (grade.contains("X56")) {
-      smysMPa = 386.0;
-    } else if (grade.contains("X60")) {
-      smysMPa = 414.0;
-    } else if (grade.contains("X65")) {
-      smysMPa = 448.0;
-    } else if (grade.contains("X70")) {
-      smysMPa = 483.0;
-    } else if (grade.contains("X80")) {
-      smysMPa = 552.0;
-    } else if (grade.contains("SA-516-70") || grade.contains("SA516-70")) {
-      smysMPa = 260.0;
-    } else if (grade.contains("SA-516-60") || grade.contains("SA516-60")) {
-      smysMPa = 220.0;
-    } else if (grade.contains("316L")) {
-      smysMPa = 170.0;
-    } else if (grade.contains("304L")) {
-      smysMPa = 170.0;
-    } else if (grade.contains("DUPLEX") || grade.contains("S31803")) {
-      smysMPa = 450.0;
-    } else if (grade.contains("SUPER DUPLEX") || grade.contains("S32750")) {
-      smysMPa = 550.0;
+  }
+
+  /**
+   * Finds the specified minimum yield strength of a material from its name.
+   *
+   * @param material text that contains a grade, for example "X65", "Carbon Steel API 5L X65" or "316L"
+   * @return yield strength [MPa], or NaN if no known grade is found
+   */
+  public static double yieldStrengthOfGrade(String material) {
+    if (material == null) {
+      return Double.NaN;
     }
+    String name = material.toUpperCase(Locale.ROOT);
+    for (int i = 0; i < GRADE_NAMES.length; i++) {
+      if (name.contains(GRADE_NAMES[i])) {
+        return GRADE_YIELD_STRENGTH_MPA[i];
+      }
+    }
+    return Double.NaN;
   }
 
   /**

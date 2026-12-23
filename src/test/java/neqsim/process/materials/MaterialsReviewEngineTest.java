@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.Test;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import neqsim.process.equipment.separator.Separator;
@@ -130,5 +131,60 @@ class MaterialsReviewEngineTest {
     assertEquals("success", JsonParser.parseString(report.toJson()).getAsJsonObject().get("status").getAsString());
     assertTrue(report.toJson().contains("HP separator"));
     assertTrue(report.toJson().contains("Carbon Steel"));
+  }
+
+  /**
+   * Reviews one item in pure hydrogen at 100 bara and 40 C.
+   *
+   * @param material material grade
+   * @param smysMPa yield strength, or null to leave it out
+   * @return the hydrogen service assessment
+   */
+  private static JsonObject reviewHydrogenService(String material, Double smysMPa) {
+    MaterialServiceEnvelope service = new MaterialServiceEnvelope().set("temperature_C", 40.0)
+        .set("pressure_bara", 100.0).set("h2MoleFraction", 1.0);
+    if (smysMPa != null) {
+      service.set("smysMPa", smysMPa);
+    }
+    MaterialsReviewInput input = new MaterialsReviewInput();
+    input.addItem(new MaterialReviewItem().setTag("L1").setEquipmentType("Pipeline").setExistingMaterial(material)
+        .setServiceEnvelope(service));
+    JsonObject report = JsonParser.parseString(new MaterialsReviewEngine().evaluate(input).toJson()).getAsJsonObject();
+    JsonObject item = report.getAsJsonArray("items").get(0).getAsJsonObject();
+    for (JsonElement mechanism : item.getAsJsonArray("damageMechanisms")) {
+      if ("Hydrogen service".equals(mechanism.getAsJsonObject().get("mechanism").getAsString())) {
+        return mechanism.getAsJsonObject();
+      }
+    }
+    throw new AssertionError("No hydrogen service assessment");
+  }
+
+  /** Verifies that the strength of the grade is used when the input has no strength. */
+  @Test
+  void testHydrogenServiceUsesStrengthOfGrade() {
+    String[] materials = {"X42", "316L", "X65", "X80"};
+    double[] strengths = {290.0, 170.0, 448.0, 552.0};
+    double[] factors = {1.0, 1.0, 0.776, 0.694};
+    String[] statuses = {"PASS", "PASS", "FAIL", "FAIL"};
+    for (int i = 0; i < materials.length; i++) {
+      JsonObject fromGrade = reviewHydrogenService(materials[i], null);
+      JsonObject details = fromGrade.getAsJsonObject("details");
+      assertEquals(statuses[i], fromGrade.get("status").getAsString(), materials[i]);
+      assertEquals(strengths[i], details.get("yieldStrength_MPa").getAsDouble(), 1.0e-12);
+      assertEquals("grade", details.get("yieldStrengthSource").getAsString());
+      assertEquals(factors[i], details.get("hydrogenDeratingFactor").getAsDouble(), 1.0e-9);
+
+      JsonObject fromInput = reviewHydrogenService(materials[i], strengths[i]);
+      assertEquals(fromGrade.get("status"), fromInput.get("status"));
+      assertEquals("input", fromInput.getAsJsonObject("details").get("yieldStrengthSource").getAsString());
+    }
+  }
+
+  /** Verifies that an assumed strength is visible in the result. */
+  @Test
+  void testUnknownGradeReportsAssumedStrength() {
+    JsonObject details = reviewHydrogenService("Carbon Steel", null).getAsJsonObject("details");
+    assertEquals(450.0, details.get("yieldStrength_MPa").getAsDouble(), 1.0e-12);
+    assertTrue(details.get("yieldStrengthSource").getAsString().startsWith("assumed"));
   }
 }

@@ -2,6 +2,7 @@ package neqsim.process.materials;
 
 import java.util.List;
 import neqsim.process.corrosion.AmmoniaCompatibility;
+import neqsim.process.corrosion.AsmeB3112MaterialFactor;
 import neqsim.process.corrosion.ChlorideSCCAssessment;
 import neqsim.process.corrosion.DensePhaseCO2Corrosion;
 import neqsim.process.corrosion.HydrogenMaterialAssessment;
@@ -29,6 +30,12 @@ import neqsim.process.processmodel.ProcessSystem;
  * @version 1.0
  */
 public class MaterialsReviewEngine {
+
+  /** Yield strength used when the input has no strength and no known grade [MPa]. */
+  private static final double ASSUMED_YIELD_STRENGTH_MPA = 450.0;
+
+  /** Input names for the specified minimum yield strength. */
+  private static final String[] YIELD_STRENGTH_KEYS = {"smysMPa", "yield_strength_MPa", "SMYS_MPa"};
 
   /** Default constructor. */
   public MaterialsReviewEngine() {
@@ -267,7 +274,8 @@ public class MaterialsReviewEngine {
     sour.setTemperatureC(temperatureC);
     sour.setChlorideConcentrationMgL(chlorideMgL);
     sour.setMaterialGrade(material);
-    sour.setYieldStrengthMPa(value(service, 450.0, "yield_strength_MPa", "smysMPa", "SMYS_MPa"));
+    double yieldStrengthMPa = yieldStrength(service, material);
+    sour.setYieldStrengthMPa(yieldStrengthMPa);
     sour.setHardnessHRC(value(service, 22.0, "hardness_HRC", "hardnessHRC"));
     sour.setPWHTApplied(service.getBoolean("pwht", service.getBoolean("pwhtApplied", false)));
     sour.setFreeWaterPresent(freeWater);
@@ -283,6 +291,8 @@ public class MaterialsReviewEngine {
             "Sour-service check is not acceptable with overall risk " + sour.getOverallRiskLevel() + ".",
             "Upgrade material or revise hardness/PWHT limits according to ISO 15156/NACE MR0175.");
     assessment.addDetail("h2sPartialPressure_bar", h2sPartialPressureBar);
+    assessment.addDetail("yieldStrength_MPa", yieldStrengthMPa);
+    assessment.addDetail("yieldStrengthSource", yieldStrengthSource(service, material));
     assessment.addDetail("sourRegion", sour.getSourRegion());
     assessment.addDetail("sscRisk", sour.getSSCRiskLevel());
     assessment.addDetail("hicRisk", sour.getHICRiskLevel());
@@ -434,7 +444,8 @@ public class MaterialsReviewEngine {
     hydrogen.setDesignTemperatureC(value(service, temperatureC, "design_temperature_C", "designTemperatureC"));
     hydrogen.setMaxOperatingTemperatureC(temperatureC);
     hydrogen.setMaterialGrade(material);
-    hydrogen.setSmysMPa(value(service, 450.0, "smysMPa", "yield_strength_MPa"));
+    double yieldStrengthMPa = yieldStrength(service, material);
+    hydrogen.setSmysMPa(yieldStrengthMPa);
     hydrogen.setHardnessHRC(value(service, 22.0, "hardness_HRC", "hardnessHRC"));
     hydrogen.setWallThicknessMm(value(service, 10.0, "nominal_wall_thickness_mm", "wallThicknessMm"));
     hydrogen.setPwhtApplied(service.getBoolean("pwht", service.getBoolean("pwhtApplied", false)));
@@ -456,7 +467,11 @@ public class MaterialsReviewEngine {
     assessment.addDetail("h2PartialPressure_bar", hydrogen.getH2PartialPressureBar());
     assessment.addDetail("embrittlementRisk", hydrogen.getHydrogenEmbrittlementRisk());
     assessment.addDetail("hthaRisk", hydrogen.getHTHARisk());
+    assessment.addDetail("yieldStrength_MPa", yieldStrengthMPa);
+    assessment.addDetail("yieldStrengthSource", yieldStrengthSource(service, material));
     assessment.addDetail("hydrogenDeratingFactor", hydrogen.getHydrogenDeratingFactor());
+    assessment.addDetail("hydrogenDeratingFactorBasis", AsmeB3112MaterialFactor.BASIS);
+    assessment.addDetail("warnings", hydrogen.getWarnings());
     assessment.addDetail("recommendedMaterial", hydrogen.getRecommendedMaterial());
     result.addAssessment(assessment);
   }
@@ -660,6 +675,39 @@ public class MaterialsReviewEngine {
       score += 0.1;
     }
     return Math.min(1.0, score);
+  }
+
+  /**
+   * Finds the yield strength to use for an item: the given value, then the strength of the grade, then an assumption.
+   *
+   * @param service service envelope
+   * @param material material grade/type
+   * @return specified minimum yield strength [MPa]
+   */
+  private double yieldStrength(MaterialServiceEnvelope service, String material) {
+    double given = value(service, Double.NaN, YIELD_STRENGTH_KEYS);
+    if (given > 0.0) {
+      return given;
+    }
+    double strengthOfGrade = HydrogenMaterialAssessment.yieldStrengthOfGrade(material);
+    return Double.isNaN(strengthOfGrade) ? ASSUMED_YIELD_STRENGTH_MPA : strengthOfGrade;
+  }
+
+  /**
+   * Describes where the value from {@link #yieldStrength(MaterialServiceEnvelope, String)} comes from.
+   *
+   * @param service service envelope
+   * @param material material grade/type
+   * @return "input", "grade", or a text that says that the strength was assumed
+   */
+  private String yieldStrengthSource(MaterialServiceEnvelope service, String material) {
+    if (value(service, Double.NaN, YIELD_STRENGTH_KEYS) > 0.0) {
+      return "input";
+    }
+    if (Double.isNaN(HydrogenMaterialAssessment.yieldStrengthOfGrade(material))) {
+      return "assumed, because the grade '" + material + "' is not known and smysMPa is not given";
+    }
+    return "grade";
   }
 
   /**

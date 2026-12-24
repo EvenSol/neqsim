@@ -264,10 +264,10 @@ public class ProcessReplay implements Serializable {
   }
 
   /**
-   * Allows the automation facade to auto-correct mistyped addresses (default false). Auto-correction uses fuzzy
-   * matching, so it is off by default to avoid silently writing to a different variable.
+   * Allows the automation facade to auto-correct mistyped output addresses (default false). It is off by default, so
+   * that a prediction is not silently read from a different variable. Input addresses are never corrected.
    *
-   * @param allow true to accept auto-corrected addresses
+   * @param allow true to accept auto-corrected output addresses
    * @return this replay
    */
   public ProcessReplay setAllowAutoCorrection(boolean allow) {

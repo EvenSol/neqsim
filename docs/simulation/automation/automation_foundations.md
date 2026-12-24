@@ -44,8 +44,8 @@ Always persist both value and unit in logs/results payloads.
 Safe accessors (`getVariableValueSafe`, `setVariableValueSafe`) return JSON payloads with fields such as:
 - `status`
 - `originalAddress`
-- `correctedAddress` (if auto-corrected)
+- `correctedAddress` (only for a corrected read; writes are never corrected)
 - `value`, `unit` (read responses)
-- `errorCategory`, `message` (failure responses)
+- `category`, `errorMessage`, `suggestions`, `remediation` (failure responses)
 
 Treat responses as machine-readable retry/control flow signals.

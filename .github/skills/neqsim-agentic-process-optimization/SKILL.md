@@ -179,8 +179,8 @@ def apply_setpoints(plant, sp):
     # convergence happens in converge() via runUntilConverged
 ```
 
-If addresses are uncertain, self-heal: `auto.setVariableValueSafe(addr, val, unit)`
-returns JSON with an auto-corrected address instead of throwing. Use
+If addresses are uncertain, `auto.setVariableValueSafe(addr, val, unit)` returns JSON
+with suggestions instead of throwing. It never sets a unit with a similar name. Use
 `auto.validateAddress(addr)` (returns `None` when valid) as a pre-flight check.
 
 When the plant is built imperatively (handles in Python scope), it is equally

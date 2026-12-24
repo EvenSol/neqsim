@@ -470,12 +470,12 @@ immediately.
 ProcessAutomation auto = process.getAutomation();
 
 String getJson = auto.getVariableValueSafe("hp separator.temperature", "C");
-String setJson = auto.setVariableValueSafe("compressor outlet pressure", 120.0, "bara");
+String setJson = auto.setVariableValueSafe("Compressor.outletPressure", 120.0, "bara");
 System.out.println(getJson);
 System.out.println(setJson);
 ```
 
-Typical successful payload:
+Payload of a corrected read:
 
 ```json
 {
@@ -487,14 +487,17 @@ Typical successful payload:
 }
 ```
 
-If recovery fails, payload contains diagnostics (`errorCategory`, `message`, and suggestions)
-that can be fed back into the next call.
+Otherwise the payload contains diagnostics (`category`, `errorMessage`, `suggestions` and
+`remediation`) that can be fed back into the next call.
 
 ### Built-in Recovery Behaviors
 
-- Case-insensitive and whitespace-tolerant matching.
-- Typo correction (small edit distance).
-- Partial-name recovery for unit and property names.
+- Unit and area names are matched without regard to case and spaces, in all accessors.
+- `getVariableValueSafe` also accepts an abbreviated word (`Sep` for `Separator`) or one wrong
+  letter in a word of four or more letters. The reply has status `auto_corrected` and both addresses.
+- Names are not corrected when digits or short codes differ (`23-KA-003`, `HP` and `LP`, `A` and
+  `B`), when a word is missing, or when two names fit. The reply then has suggestions.
+- `setVariableValueSafe` never corrects an address. A refused write changes nothing.
 - Physical bounds checking before write operations.
 
 ### Diagnostics and Learning Report

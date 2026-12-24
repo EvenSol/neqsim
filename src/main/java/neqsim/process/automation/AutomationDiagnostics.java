@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import com.google.gson.Gson;
@@ -284,10 +285,50 @@ public class AutomationDiagnostics implements Serializable {
   }
 
   /**
-   * Attempts auto-correction of a unit name by trying common transformations.
+   * Finds the name that differs from the input only in upper and lower case or in spaces.
    *
    * <p>
-   * Tries: case-insensitive match, trimmed whitespace, partial substring match, and previously learned corrections.
+   * Such a difference can not point to other equipment, so this match is safe also when a value is set. A space between
+   * two digits is kept, because {@code "K1 1"} and {@code "K 11"} can be two machines.
+   * </p>
+   *
+   * @param input the name to look up
+   * @param validNames the list of valid names
+   * @return the only equivalent name, or null if there is none or more than one
+   */
+  public String findEquivalentName(String input, List<String> validNames) {
+    if (input == null || validNames == null) {
+      return null;
+    }
+    String trimmed = input.trim();
+    if (validNames.contains(trimmed)) {
+      return trimmed;
+    }
+    String key = equivalenceKey(trimmed);
+    if (key.isEmpty()) {
+      return null;
+    }
+    String match = null;
+    for (String valid : validNames) {
+      if (key.equals(equivalenceKey(valid))) {
+        if (match != null) {
+          return null;
+        }
+        match = valid;
+      }
+    }
+    return match;
+  }
+
+  /**
+   * Attempts to correct the name of a unit or an area. The caller must tell the user about a correction, and must never
+   * use one to set a value: see {@link #findEquivalentName(String, List)} for that.
+   *
+   * <p>
+   * Equipment names often differ by one character ({@code 23-KA-001} and {@code 23-KA-002}, HP and LP, MEG and TEG), so
+   * closeness alone says little. The names are compared word by word. A correction needs the same number of words, and
+   * words with digits must be equal. Other words may be abbreviated ({@code "Sep"} for {@code "Separator"}) or, from
+   * four letters, have one wrong letter after the first. When more than one name fits, there is no correction.
    * </p>
    *
    * @param input the unit name to correct
@@ -298,59 +339,178 @@ public class AutomationDiagnostics implements Serializable {
     if (input == null || validNames == null) {
       return null;
     }
-
-    // Check learned corrections first
-    String learned = learnedCorrections.get(input.toLowerCase().trim());
-    if (learned != null && validNames.contains(learned)) {
+    String learned = findLearnedCorrection(input, validNames);
+    if (learned != null) {
       return learned;
     }
-
-    String trimmed = input.trim();
-    // Exact match after trim
-    for (String valid : validNames) {
-      if (valid.equals(trimmed)) {
-        return valid;
-      }
+    String equivalent = findEquivalentName(input, validNames);
+    if (equivalent != null) {
+      return equivalent;
     }
 
-    // Case-insensitive match
+    String[] inputWords = splitWords(input);
+    String match = null;
     for (String valid : validNames) {
-      if (valid.equalsIgnoreCase(trimmed)) {
-        return valid;
+      if (isSameNameWithTypo(inputWords, splitWords(valid))) {
+        if (match != null) {
+          return null;
+        }
+        match = valid;
       }
+    }
+    return match;
+  }
+
+  /**
+   * Corrects the name of a property or a stream port. These names come from NeqSim and not from the user, so part of a
+   * name or a few wrong letters are enough, as long as only one name fits.
+   *
+   * @param input the property or port name to correct
+   * @param validNames the valid names on the unit
+   * @return the corrected name, or null if no single name fits
+   */
+  private String autoCorrectPropertyName(String input, List<String> validNames) {
+    if (input == null || validNames == null) {
+      return null;
+    }
+    String learned = findLearnedCorrection(input, validNames);
+    if (learned != null) {
+      return learned;
+    }
+    String equivalent = findEquivalentName(input, validNames);
+    if (equivalent != null) {
+      return equivalent;
     }
 
-    // Whitespace-normalized match (e.g., "HP Sep" -> "HP Sep")
-    String normalized = trimmed.replaceAll("\\s+", " ");
+    String lower = input.trim().toLowerCase(Locale.ROOT);
+    if (lower.isEmpty()) {
+      return null;
+    }
+    List<String> partialMatches = new ArrayList<String>();
     for (String valid : validNames) {
-      if (valid.replaceAll("\\s+", " ").equalsIgnoreCase(normalized)) {
-        return valid;
+      String validLower = valid.toLowerCase(Locale.ROOT);
+      if (validLower.contains(lower) || lower.contains(validLower)) {
+        partialMatches.add(valid);
       }
+    }
+    if (partialMatches.size() == 1) {
+      return partialMatches.get(0);
     }
 
-    // Substring containment (input is a substring of a valid name or vice versa)
-    List<String> substringMatches = new ArrayList<String>();
+    int smallestDistance = lower.length() <= 5 ? 1 : 2;
+    String match = null;
+    boolean tied = false;
     for (String valid : validNames) {
-      if (valid.toLowerCase().contains(trimmed.toLowerCase()) || trimmed.toLowerCase().contains(valid.toLowerCase())) {
-        substringMatches.add(valid);
+      int distance = editDistance(lower, valid.toLowerCase(Locale.ROOT));
+      if (distance < smallestDistance || (distance == smallestDistance && match == null)) {
+        smallestDistance = distance;
+        match = valid;
+        tied = false;
+      } else if (distance == smallestDistance) {
+        tied = true;
       }
     }
-    if (substringMatches.size() == 1) {
-      return substringMatches.get(0);
-    }
+    return tied ? null : match;
+  }
 
-    // Very close edit distance (1 edit for short names, 2 for longer)
-    int maxDist = trimmed.length() <= 5 ? 1 : 2;
-    String bestMatch = null;
-    int bestDist = Integer.MAX_VALUE;
-    for (String valid : validNames) {
-      int dist = editDistance(trimmed.toLowerCase(), valid.toLowerCase());
-      if (dist <= maxDist && dist < bestDist) {
-        bestDist = dist;
-        bestMatch = valid;
+  /**
+   * Looks up a correction that was recorded earlier.
+   *
+   * @param input the name to correct
+   * @param validNames the list of valid names
+   * @return the recorded correction, or null if there is none among the valid names
+   */
+  private String findLearnedCorrection(String input, List<String> validNames) {
+    String learned = learnedCorrections.get(input.toLowerCase().trim());
+    return learned != null && validNames.contains(learned) ? learned : null;
+  }
+
+  /**
+   * Reduces a name to a key that is the same for all spellings that differ only in case or spaces.
+   *
+   * @param name the name
+   * @return lower-case name without spaces, except one space where two digits would meet
+   */
+  private static String equivalenceKey(String name) {
+    StringBuilder key = new StringBuilder(name.length());
+    boolean spaceBefore = false;
+    for (int i = 0; i < name.length(); i++) {
+      char current = name.charAt(i);
+      if (Character.isWhitespace(current)) {
+        spaceBefore = true;
+        continue;
+      }
+      boolean digitsMeet = key.length() > 0 && Character.isDigit(key.charAt(key.length() - 1))
+          && Character.isDigit(current);
+      if (spaceBefore && digitsMeet) {
+        key.append(' ');
+      }
+      key.append(current);
+      spaceBefore = false;
+    }
+    return key.toString().toLowerCase(Locale.ROOT);
+  }
+
+  /**
+   * Splits a name into lower-case words at spaces, dots, colons, hyphens and underscores.
+   *
+   * @param name the name
+   * @return the words
+   */
+  private static String[] splitWords(String name) {
+    return name.trim().toLowerCase(Locale.ROOT).split("[\\s.:_-]+");
+  }
+
+  /**
+   * Tells whether two names are the same apart from abbreviations and one wrong letter.
+   *
+   * @param inputWords words of the name that was asked for
+   * @param validWords words of an existing name
+   * @return true when every word fits and at most one word has a wrong letter
+   */
+  private static boolean isSameNameWithTypo(String[] inputWords, String[] validWords) {
+    if (inputWords.length != validWords.length) {
+      return false;
+    }
+    int typos = 0;
+    for (int i = 0; i < inputWords.length; i++) {
+      String input = inputWords[i];
+      String valid = validWords[i];
+      if (input.equals(valid)) {
+        continue;
+      }
+      if (!isPlainWord(input) || !isPlainWord(valid)) {
+        return false;
+      }
+      if (input.startsWith(valid) || valid.startsWith(input)) {
+        continue;
+      }
+      boolean longEnough = Math.min(input.length(), valid.length()) >= 4;
+      if (!longEnough || input.charAt(0) != valid.charAt(0) || editDistance(input, valid) > 1) {
+        return false;
+      }
+      typos++;
+    }
+    return typos <= 1;
+  }
+
+  /**
+   * Tells whether a word may be corrected. Words with digits and one or two letter codes (HP, LP, A, B) identify the
+   * equipment, so they must be equal.
+   *
+   * @param word lower-case word
+   * @return true for three or more letters without other characters
+   */
+  private static boolean isPlainWord(String word) {
+    if (word.length() < 3) {
+      return false;
+    }
+    for (int i = 0; i < word.length(); i++) {
+      if (!Character.isLetter(word.charAt(i))) {
+        return false;
       }
     }
-    return bestMatch;
+    return true;
   }
 
   // ========================== Diagnostics ==========================
@@ -406,7 +566,7 @@ public class AutomationDiagnostics implements Serializable {
       addressNames.add(v.getAddress());
     }
 
-    String corrected = autoCorrectName(propertyName, propertyNames);
+    String corrected = autoCorrectPropertyName(propertyName, propertyNames);
     List<String> suggestions = findClosestNames(propertyName, propertyNames, 5);
 
     // Also check address-based suggestions
@@ -458,7 +618,7 @@ public class AutomationDiagnostics implements Serializable {
    */
   public DiagnosticResult diagnosePortNotFound(String address, String unitName, String portName,
       List<String> validPorts) {
-    String corrected = autoCorrectName(portName, validPorts);
+    String corrected = autoCorrectPropertyName(portName, validPorts);
     List<String> suggestions = findClosestNames(portName, validPorts, 5);
 
     String remediation;

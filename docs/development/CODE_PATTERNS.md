@@ -734,8 +734,12 @@ process.run()
 
 ### Self-Healing: Fuzzy Matching and Auto-Correction
 
-When agents use wrong names (typos, case differences, partial names), the safe
-accessors automatically diagnose the error and attempt correction:
+Only case and spaces are ignored when a unit or area name is looked up. Any other name is
+refused with suggestions, because tags often differ by one character (`23-KA-001` and
+`23-KA-002`, HP and LP).
+
+The safe accessors return the error as JSON. A **read** may use a corrected name and then
+says so. A **write** is never corrected:
 
 ```java
 ProcessAutomation auto = process.getAutomation();
@@ -745,7 +749,7 @@ String result = auto.getVariableValueSafe("hp separator.temperature", "C");
 // If "HP Sep" exists: {"status":"auto_corrected","originalAddress":"hp separator.temperature",
 //                      "correctedAddress":"HP Sep.temperature","value":25.0,"unit":"C"}
 
-// Safe set — also validates physical bounds before writing
+// Safe set — validates physical bounds and refuses an unknown name with suggestions
 String setResult = auto.setVariableValueSafe("Compressor.outletPressure", 150.0, "bara");
 
 // Access diagnostics for insights and learning
@@ -754,8 +758,13 @@ AutomationDiagnostics diag = auto.getDiagnostics();
 // Fuzzy name matching
 List<String> suggestions = diag.findClosestNames("HP Separator", auto.getUnitList(), 5);
 
-// Auto-correction (case, whitespace, partial names, edit distance ≤ 2)
-String corrected = diag.autoCorrectName("hp sep", auto.getUnitList());
+// Correction for reads: case, spaces, an abbreviated word ("Sep" for "Separator"), or one wrong
+// letter in a word of four or more letters. Null when digits or short codes (HP, LP, A, B)
+// differ, a word is missing, or two names fit. Tell the user when you use it.
+String corrected = diag.autoCorrectName("hp separator", auto.getUnitList());
+
+// Case and spaces only — safe for writes too
+String same = diag.findEquivalentName("hp sep", auto.getUnitList());
 
 // Physical bounds validation
 AutomationDiagnostics.DiagnosticResult boundsCheck =

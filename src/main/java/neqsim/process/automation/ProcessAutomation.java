@@ -171,9 +171,10 @@ public class ProcessAutomation {
   }
 
   /**
-   * Reads a variable value with self-healing: if the exact address fails, attempts auto-correction via fuzzy matching
-   * against known unit names and variable addresses. Returns a JSON string with the value on success, or a diagnostic
-   * result with suggestions on failure.
+   * Reads a variable value with self-healing: if the exact address fails, attempts auto-correction against known unit
+   * names and variable addresses. Returns a JSON string with the value on success, or a diagnostic result with
+   * suggestions on failure. A corrected read has status {@code auto_corrected} and names both addresses. See
+   * {@link AutomationDiagnostics#autoCorrectName(String, List)} for what is corrected.
    *
    * @param address the dot-notation address, e.g. "separator-1.gasOutStream.temperature"
    * @param unitOfMeasure the desired unit
@@ -201,8 +202,9 @@ public class ProcessAutomation {
   }
 
   /**
-   * Sets a variable value with self-healing: if the exact address fails, attempts auto-correction via fuzzy matching.
-   * Also validates the value against physical bounds before setting.
+   * Sets a variable value and returns a diagnostic with suggestions instead of throwing when the address is unknown.
+   * The address is never corrected, because the value could then change other equipment than the caller meant. Also
+   * validates the value against physical bounds before setting.
    *
    * @param address the dot-notation address
    * @param value the value to set
@@ -228,17 +230,8 @@ public class ProcessAutomation {
       return buildSetSuccessJson(address, value, unitOfMeasure, warningJson);
     } catch (IllegalArgumentException e) {
       AutomationDiagnostics.DiagnosticResult diag = diagnoseAndAttemptRecovery(address, e);
-      if (diag.hasAutoCorrection()) {
-        try {
-          setVariableValue(diag.getAutoCorrection(), value, unitOfMeasure);
-          diagnostics.recordFailure("set", address, diag.getCategory(), diag.getAutoCorrection());
-          return buildAutoCorrectedSetJson(address, diag.getAutoCorrection(), value, unitOfMeasure, diag);
-        } catch (Exception retryEx) {
-          // Auto-correction also failed
-        }
-      }
       diagnostics.recordFailure("set", address, diag.getCategory(), null);
-      return diag.toJson();
+      return refuseCorrection(diag).toJson();
     }
   }
 
@@ -734,6 +727,11 @@ public class ProcessAutomation {
   /**
    * Finds a unit by name, optionally scoped to a specific area.
    *
+   * <p>
+   * Only differences in case and spaces are accepted. Any other name is refused, with similar names in the message:
+   * callers read from and write to the unit, and could not know that it is a different one.
+   * </p>
+   *
    * @param areaName the area name, or null to search the single ProcessSystem (or all areas)
    * @param unitName the unit name
    * @return the equipment
@@ -752,9 +750,8 @@ public class ProcessAutomation {
       if (areaName != null) {
         ProcessSystem area = processModel.get(areaName);
         if (area == null) {
-          // Try fuzzy area matching
           List<String> areaNames = processModel.getProcessSystemNames();
-          String corrected = diagnostics.autoCorrectName(areaName, areaNames);
+          String corrected = diagnostics.findEquivalentName(areaName, areaNames);
           if (corrected != null) {
             area = processModel.get(corrected);
           }
@@ -766,9 +763,8 @@ public class ProcessAutomation {
         }
         ProcessEquipmentInterface unit = area.getUnit(unitName);
         if (unit == null) {
-          // Try fuzzy unit matching within the area
           List<String> unitNames = getPlainUnitNames(area);
-          String corrected = diagnostics.autoCorrectName(unitName, unitNames);
+          String corrected = diagnostics.findEquivalentName(unitName, unitNames);
           if (corrected != null) {
             unit = area.getUnit(corrected);
           }
@@ -788,12 +784,11 @@ public class ProcessAutomation {
           return unit;
         }
       }
-      // Fuzzy search across all areas
       List<String> allNames = new ArrayList<String>();
       for (String name : processModel.getProcessSystemNames()) {
         allNames.addAll(getPlainUnitNames(processModel.get(name)));
       }
-      String corrected = diagnostics.autoCorrectName(unitName, allNames);
+      String corrected = diagnostics.findEquivalentName(unitName, allNames);
       if (corrected != null) {
         for (String name : processModel.getProcessSystemNames()) {
           ProcessEquipmentInterface u = processModel.get(name).getUnit(corrected);
@@ -810,9 +805,8 @@ public class ProcessAutomation {
     // Single ProcessSystem mode
     ProcessEquipmentInterface unit = processSystem.getUnit(unitName);
     if (unit == null) {
-      // Try fuzzy matching
       List<String> unitNames = getPlainUnitNames(processSystem);
-      String corrected = diagnostics.autoCorrectName(unitName, unitNames);
+      String corrected = diagnostics.findEquivalentName(unitName, unitNames);
       if (corrected != null) {
         unit = processSystem.getUnit(corrected);
       }
@@ -2370,6 +2364,79 @@ public class ProcessAutomation {
   // ========================== Self-Healing Helpers ==========================
 
   /**
+   * Diagnoses an address with an unknown unit or area. The correction in the result is a complete address, so that it
+   * can be used directly in a new call.
+   *
+   * @param address the failed address
+   * @param unitName the unit name in the address, without the area
+   * @return a diagnostic result with suggestions and possible auto-correction
+   */
+  private AutomationDiagnostics.DiagnosticResult diagnoseUnknownUnit(String address, String unitName) {
+    AutomationDiagnostics.DiagnosticResult diag = diagnostics.diagnoseUnitNotFound(unitName, getUnitList());
+    String corrected = correctUnitInAddress(address);
+    String remediation = corrected != null
+        ? "Unit '" + unitName + "' not found. The closest address is '" + corrected + "'."
+        : "Unit '" + unitName + "' not found. Did you mean: " + diag.getSuggestions()
+            + "? Use listSimulationUnits to discover valid names.";
+    return new AutomationDiagnostics.DiagnosticResult(diag.getCategory(), unitName, diag.getErrorMessage(),
+        diag.getSuggestions(), corrected, remediation, diag.getContext());
+  }
+
+  /**
+   * Replaces the area and unit in an address by the names in the model that they most likely stand for.
+   *
+   * @param address the failed address
+   * @return the complete corrected address, or null when no single unit fits
+   */
+  private String correctUnitInAddress(String address) {
+    int areaSepIdx = address.indexOf(AREA_SEPARATOR);
+    String local = areaSepIdx >= 0 ? address.substring(areaSepIdx + AREA_SEPARATOR.length()) : address;
+    int dotIdx = local.indexOf('.');
+    String unitName = dotIdx >= 0 ? local.substring(0, dotIdx) : local;
+    String property = dotIdx >= 0 ? local.substring(dotIdx) : "";
+
+    String areaPrefix = "";
+    List<String> unitNames;
+    if (processModel == null) {
+      unitNames = getPlainUnitNames(processSystem);
+    } else if (areaSepIdx >= 0) {
+      String area = diagnostics.autoCorrectName(address.substring(0, areaSepIdx),
+          processModel.getProcessSystemNames());
+      if (area == null) {
+        return null;
+      }
+      areaPrefix = area + AREA_SEPARATOR;
+      unitNames = getPlainUnitNames(processModel.get(area));
+    } else {
+      unitNames = new ArrayList<String>();
+      for (String area : processModel.getProcessSystemNames()) {
+        unitNames.addAll(getPlainUnitNames(processModel.get(area)));
+      }
+    }
+    String corrected = diagnostics.autoCorrectName(unitName, unitNames);
+    return corrected == null ? null : areaPrefix + corrected + property;
+  }
+
+  /**
+   * Turns a possible correction into a suggestion, for a write that was refused.
+   *
+   * @param diag diagnostic of the failed write
+   * @return the same diagnostic without a correction, with the correction as first suggestion
+   */
+  private AutomationDiagnostics.DiagnosticResult refuseCorrection(AutomationDiagnostics.DiagnosticResult diag) {
+    if (!diag.hasAutoCorrection()) {
+      return diag;
+    }
+    List<String> suggestions = new ArrayList<String>(diag.getSuggestions());
+    suggestions.remove(diag.getAutoCorrection());
+    suggestions.add(0, diag.getAutoCorrection());
+    return new AutomationDiagnostics.DiagnosticResult(diag.getCategory(), diag.getOriginalInput(),
+        diag.getErrorMessage(), suggestions, null,
+        "Nothing was changed. If you mean '" + diag.getAutoCorrection() + "', repeat the call with that name.",
+        diag.getContext());
+  }
+
+  /**
    * Diagnoses an address resolution failure and attempts recovery via fuzzy matching.
    *
    * @param address the failed address
@@ -2394,8 +2461,7 @@ public class ProcessAutomation {
 
     // Unit not found
     if (msg.contains("Unit not found") || msg.contains("Area not found")) {
-      List<String> validUnits = getUnitList();
-      return diagnostics.diagnoseUnitNotFound(unitName, validUnits);
+      return diagnoseUnknownUnit(address, unitName);
     }
 
     // Stream port not found
@@ -2549,31 +2615,6 @@ public class ProcessAutomation {
     if (warningJson != null) {
       result.add("warning", com.google.gson.JsonParser.parseString(warningJson).getAsJsonObject());
     }
-    return result.toString();
-  }
-
-  /**
-   * Builds a JSON response for a successful auto-corrected set operation.
-   *
-   * @param originalAddress the original address that failed
-   * @param correctedAddress the corrected address that succeeded
-   * @param value the value set
-   * @param unit the unit of measure
-   * @param diag the diagnostic result
-   * @return JSON string
-   */
-  private String buildAutoCorrectedSetJson(String originalAddress, String correctedAddress, double value, String unit,
-      AutomationDiagnostics.DiagnosticResult diag) {
-    com.google.gson.JsonObject result = new com.google.gson.JsonObject();
-    result.addProperty("status", "auto_corrected");
-    result.addProperty("originalAddress", originalAddress);
-    result.addProperty("correctedAddress", correctedAddress);
-    result.addProperty("value", value);
-    if (unit != null) {
-      result.addProperty("unit", unit);
-    }
-    result.addProperty("remediation", "Address was auto-corrected from '" + originalAddress + "' to '"
-        + correctedAddress + "'. Use the corrected address in future calls.");
     return result.toString();
   }
 

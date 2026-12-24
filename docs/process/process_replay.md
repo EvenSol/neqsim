@@ -35,7 +35,8 @@ become outputs) and the `SteadyStateDetector` from data reconciliation. For hist
 
 Address auto-correction by fuzzy matching is disabled by default
 (`setAllowAutoCorrection(false)`) so that a mistyped binding is reported instead of silently
-writing to another variable.
+writing to another variable. When it is enabled, it applies to outputs only: a mistyped input
+is always refused.
 
 ## Example
 

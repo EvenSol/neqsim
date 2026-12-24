@@ -1150,7 +1150,8 @@ maximise-production studies and work for **both** a `ProcessSystem` and a `Proce
 #### Self-healing automation (PREFERRED for agents)
 
 The automation API includes self-diagnosis and auto-correction. When an address
-is wrong, use the safe accessors for automatic fuzzy matching and recovery:
+is wrong, the safe accessors return suggestions. Reads can use a corrected name and
+say so; writes are never corrected:
 
 ```java
 ProcessAutomation auto = process.getAutomation();
@@ -1160,7 +1161,7 @@ String result = auto.getVariableValueSafe("hp separator.temperature", "C");
 // Returns: {"status":"auto_corrected","originalAddress":"hp separator.temperature",
 //           "correctedAddress":"HP Sep.temperature","value":25.0,"unit":"C",...}
 
-// Safe set — validates physical bounds + fuzzy address matching
+// Safe set — validates physical bounds, refuses an unknown name with suggestions
 String setResult = auto.setVariableValueSafe("Compressor.outletPressure", 150.0, "bara");
 
 // Access diagnostics for learning and insights
@@ -1169,8 +1170,10 @@ String report = diag.getLearningReport();  // operation stats, error patterns, c
 ```
 
 Key capabilities:
-- **Fuzzy name matching** — finds closest unit/property when exact match fails
-- **Auto-correction** — fixes case, whitespace, partial names, typos (edit distance ≤ 2)
+- **Suggestions** — lists the closest unit/property names when the name is unknown
+- **Name lookup** — ignores case and spaces only; every other unit or area name is refused
+- **Correction of reads** — an abbreviated word or one wrong letter, only when one name fits and
+  digits and short codes (HP, LP, A, B) are equal; the reply has status `auto_corrected` and both addresses
 - **Learned corrections** — remembers past corrections for instant reuse
 - **Physical bounds** — validates temperature, pressure, efficiency ranges before setting
 - **Operation tracking** — tracks success/failure rates and generates recommendations

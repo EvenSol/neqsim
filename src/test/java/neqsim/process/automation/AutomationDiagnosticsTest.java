@@ -4,14 +4,19 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import neqsim.process.equipment.compressor.Compressor;
 import neqsim.process.equipment.separator.Separator;
 import neqsim.process.equipment.stream.Stream;
+import neqsim.process.processmodel.ProcessModel;
 import neqsim.process.processmodel.ProcessSystem;
 import neqsim.thermo.system.SystemSrkEos;
 
@@ -76,10 +81,53 @@ class AutomationDiagnosticsTest {
 
   @Test
   void testAutoCorrectCloseEditDistance() {
+    List<String> valid = Arrays.asList("Export Compressor", "Export Cooler");
+    assertEquals("Export Compressor", diagnostics.autoCorrectName("Export Compresor", valid));
+  }
+
+  /** A word of three letters is too short to tell a typing error from another tag. It is only suggested. */
+  @Test
+  void shortWordsAreSuggestedAndNotCorrected() {
     List<String> valid = Arrays.asList("HP Sep", "LP Sep");
-    // "HP Sap" is 1 edit from "HP Sep"
-    String corrected = diagnostics.autoCorrectName("HP Sap", valid);
-    assertEquals("HP Sep", corrected);
+    assertNull(diagnostics.autoCorrectName("HP Sap", valid));
+    assertEquals("HP Sep", diagnostics.findClosestNames("HP Sap", valid, 3).get(0));
+    assertNull(diagnostics.autoCorrectName("MEG pump", Arrays.asList("TEG pump")));
+  }
+
+  /** Names of other equipment, from the table in the issue, must never be corrected. */
+  @Test
+  void namesOfOtherEquipmentAreNotCorrected() {
+    String[][] cases = {{"23-KA-003", "23-KA-001", "23-KA-002"}, {"23-KA-003", "23-KA-001"},
+        {"HP Sep", "LP Sep", "Cooler"}, {"HP compressor", "LP compressor", "MP compressor"}, {"K12", "K1", "K2"},
+        {"Export cooler", "Export compressor", "Cooler"}, {"Compressor train B", "Compressor", "V1"},
+        {"Compressor A", "Compressor B"}, {"K 11", "K1 1"}, {"train heater", "drain heater"}, {"", "Cooler"},
+        {" ", "Cooler"}, {".", "Cooler"}};
+    for (String[] names : cases) {
+      List<String> valid = Arrays.asList(names).subList(1, names.length);
+      assertNull(diagnostics.autoCorrectName(names[0], valid), names[0]);
+      assertNull(diagnostics.findEquivalentName(names[0], valid), names[0]);
+    }
+    assertNull(diagnostics.autoCorrectName(null, Arrays.asList("Cooler")));
+    assertNull(diagnostics.findEquivalentName("Cooler", null));
+  }
+
+  /** Two names that fit equally well give no correction, whatever their order. */
+  @Test
+  void ambiguousNamesAreNotCorrected() {
+    assertNull(diagnostics.autoCorrectName("Coolar", Arrays.asList("Cooler", "Coolor")));
+    assertNull(diagnostics.findEquivalentName("Hp Sep", Arrays.asList("HP Sep", "hp sep")));
+    assertEquals("hp sep", diagnostics.findEquivalentName("hp sep", Arrays.asList("HP Sep", "hp sep")));
+  }
+
+  /** Case and spaces do not change which unit is meant. */
+  @Test
+  void caseAndSpacesAreEquivalent() {
+    List<String> valid = Arrays.asList("LP Sep", "HP Sep", "Cooler 1");
+    for (String name : new String[] {"hp sep", " HP  Sep ", "HPSep", "hpsep"}) {
+      assertEquals("HP Sep", diagnostics.findEquivalentName(name, valid), name);
+    }
+    assertEquals("Cooler 1", diagnostics.findEquivalentName("cooler1", valid));
+    assertNull(diagnostics.findEquivalentName("HP Separator", valid));
   }
 
   @Test
@@ -251,6 +299,86 @@ class AutomationDiagnosticsTest {
     assertTrue(result.contains("auto_corrected") || result.contains("UNIT_NOT_FOUND") || result.contains("success"));
   }
 
+  /** A read may use a corrected name, but the reply has both names. */
+  @Test
+  void safeGetReportsACorrectedUnitName() {
+    ProcessSystem process = buildTestProcess();
+    process.run();
+    ProcessAutomation auto = process.getAutomation();
+
+    JsonObject reply = JsonParser.parseString(auto.getVariableValueSafe("hp separator.temperature", "C"))
+        .getAsJsonObject();
+    assertEquals("auto_corrected", reply.get("status").getAsString());
+    assertEquals("hp separator.temperature", reply.get("originalAddress").getAsString());
+    assertEquals("HP Sep.temperature", reply.get("correctedAddress").getAsString());
+    assertEquals(auto.getVariableValue("HP Sep.temperature", "C"), reply.get("value").getAsDouble(), 1e-9);
+  }
+
+  /** An unknown name gives an error with suggestions in every accessor, and changes nothing. */
+  @Test
+  void otherEquipmentIsNeverReadOrSet() {
+    ProcessSystem process = buildTestProcess();
+    process.run();
+    ProcessAutomation auto = process.getAutomation();
+    double before = auto.getVariableValue("Compressor.outletPressure", "bara");
+
+    for (String unit : new String[] {"LP Sep", "Compressor B", "Compresor"}) {
+      IllegalArgumentException readError = assertThrows(IllegalArgumentException.class,
+          () -> auto.getVariableValue(unit + ".pressure", "bara"), unit);
+      assertTrue(readError.getMessage().contains("Did you mean"), readError.getMessage());
+      assertThrows(IllegalArgumentException.class, () -> auto.setVariableValue(unit + ".outletPressure", 70.0, "bara"),
+          unit);
+      assertThrows(IllegalArgumentException.class, () -> auto.getVariableList(unit), unit);
+      JsonObject reply = JsonParser.parseString(auto.setVariableValueSafe(unit + ".outletPressure", 70.0, "bara"))
+          .getAsJsonObject();
+      assertFalse(reply.has("status"), reply.toString());
+      assertEquals("UNIT_NOT_FOUND", reply.get("category").getAsString());
+      assertFalse(reply.has("autoCorrection"), reply.toString());
+      assertTrue(reply.getAsJsonArray("suggestions").size() > 0);
+    }
+    JsonObject typo = JsonParser.parseString(auto.setVariableValueSafe("Compresor.outletPressure", 70.0, "bara"))
+        .getAsJsonObject();
+    assertEquals("Compressor.outletPressure", typo.getAsJsonArray("suggestions").get(0).getAsString());
+    assertTrue(typo.get("remediation").getAsString().startsWith("Nothing was changed."));
+    assertEquals(before, auto.getVariableValue("Compressor.outletPressure", "bara"), 0.0);
+    assertFalse(auto.isDirty());
+  }
+
+  /** An optimizer trial with an unknown unit is not feasible and lists the refused setpoint. */
+  @Test
+  void trialWithUnknownUnitIsNotFeasible() {
+    ProcessSystem process = buildTestProcess();
+    process.run();
+    ProcessAutomation auto = process.getAutomation();
+    JsonObject trial = JsonParser
+        .parseString(auto.evaluate(Collections.singletonMap("Compressor B.outletPressure", 70.0), "bara",
+            Arrays.asList("Compressor B.power"), "kW", 5, 1e-3))
+        .getAsJsonObject();
+    assertFalse(trial.get("feasible").getAsBoolean(), trial.toString());
+    assertTrue(trial.getAsJsonObject("setpointsRejected").has("Compressor B.outletPressure"));
+    assertTrue(trial.getAsJsonObject("readbackErrors").has("Compressor B.power"));
+    assertEquals(100.0, auto.getVariableValue("Compressor.outletPressure", "bara"), 1e-9);
+  }
+
+  /** Area names follow the same rules as unit names. */
+  @Test
+  void areaNamesAreNotSwapped() {
+    ProcessModel plant = new ProcessModel();
+    plant.add("Train A", buildTestProcess());
+    plant.add("Inlet area", buildTestProcess());
+    plant.run();
+    ProcessAutomation auto = new ProcessAutomation(plant);
+    assertEquals(100.0, auto.getVariableValue("train a::compressor.outletPressure", "bara"), 1e-9);
+    assertThrows(IllegalArgumentException.class,
+        () -> auto.setVariableValue("Train B::Compressor.outletPressure", 70.0, "bara"));
+    JsonObject reply = JsonParser.parseString(auto.getVariableValueSafe("Inlet aria::Compresor.outletPressure", "bara"))
+        .getAsJsonObject();
+    assertEquals("Inlet area::Compressor.outletPressure", reply.get("correctedAddress").getAsString());
+    assertFalse(auto.getVariableValueSafe("Train B::Compressor.outletPressure", "bara").contains("correctedAddress"));
+    assertEquals("Inlet area::Compressor.power",
+        auto.validateAddress("Inlet area::Compresor.power").getAutoCorrection());
+  }
+
   @Test
   void testProcessAutomationFindUnitFuzzy() {
     ProcessSystem process = buildTestProcess();
@@ -261,7 +389,7 @@ class AutomationDiagnosticsTest {
     double temp = auto.getVariableValue("HP Sep.temperature", "C");
     assertTrue(!Double.isNaN(temp));
 
-    // Case-insensitive should now also work via fuzzy matching in findUnit
+    // Differences in case are accepted
     double temp2 = auto.getVariableValue("hp sep.temperature", "C");
     assertEquals(temp, temp2, 0.01);
   }

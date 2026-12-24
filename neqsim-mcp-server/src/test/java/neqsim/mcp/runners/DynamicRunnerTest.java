@@ -250,4 +250,91 @@ class DynamicRunnerTest {
     return "{\"areas\":{\"separation\":" + separation + ",\"compression\":" + compression + "}}";
   }
 
+  /**
+   * Builds a request where a high feed pressure closes the inlet valve and opens a blowdown valve.
+   *
+   * @param processInlet stream to the process valve
+   * @param blowdownInlet stream to the blowdown valve
+   * @param blowdownSplit split factor to the blowdown branch at the start
+   * @param blowdownProperties properties of the blowdown valve
+   * @return the parsed reply
+   */
+  private static JsonObject runBlowdown(String processInlet, String blowdownInlet, double blowdownSplit,
+      String blowdownProperties) {
+    String json = "{'duration_seconds':300,'timeStep_seconds':1,'boundarySchedule':{'stream':'feed',"
+        + "'time_seconds':[0,10,20,300],'pressure_bara':[60,60,66,66]},'processJson':{'fluid':{'model':'SRK',"
+        + "'temperature':300,'pressure':60,'mixingRule':'classic','components':{'methane':1}},'process':["
+        + "{'type':'Stream','name':'feed','properties':{'flowRate':[20000,'kg/hr']}},"
+        + "{'type':'ESDValve','name':'XV','inlet':'feed','properties':{'strokeTime':5,'outletPressure':58}},"
+        + "{'type':'Separator','name':'V','inlet':'XV.outlet','properties':{'internalDiameter':1.5,'separatorLength':5}},"
+        + "{'type':'Splitter','name':'SP','inlet':'V.gasOut','properties':{'splitFactors':[" + (1.0 - blowdownSplit)
+        + "," + blowdownSplit + "]}},{'type':'ThrottlingValve','name':'PV','inlet':'" + processInlet
+        + "','properties':{'outletPressure':30}},{'type':'BlowdownValve','name':'BDV','inlet':'" + blowdownInlet
+        + "','properties':{" + blowdownProperties + "}}],"
+        + "'highPressureTrip':{'stream':'feed','setpoint_bara':63,'esdValve':'XV','blowdownValve':'BDV'},"
+        + "'controlPhilosophy':{'recordEquipment':['V']}}}";
+    return JsonParser.parseString(DynamicRunner.run(json.replace('\'', '"'))).getAsJsonObject();
+  }
+
+  /**
+   * Reads the vessel pressure from the reply.
+   *
+   * @param result dynamic reply
+   * @param second sample time in seconds
+   * @return pressure in bara
+   */
+  private static double vesselPressure(JsonObject result, int second) {
+    return result.getAsJsonObject("data").getAsJsonObject("transmitters").getAsJsonObject("PT-V")
+        .getAsJsonArray("values").get(second).getAsDouble();
+  }
+
+  /** A blowdown valve that starts closed empties the vessel, and the reply has the flow to the flare. */
+  @Test
+  void blowdownFromClosedValveReportsFlow() {
+    String properties = "'outletPressure':1.5,'cv':60,'openingTime':2";
+    JsonObject closed = runBlowdown("SP.split0", "SP.split1", 0.0, properties);
+    JsonObject seeded = runBlowdown("SP.split0", "SP.split1", 0.01, properties);
+    assertEquals(vesselPressure(seeded, 60), vesselPressure(closed, 60), 0.02 * vesselPressure(seeded, 60));
+    assertEquals(1.5, vesselPressure(closed, 300), 0.05);
+
+    JsonObject trip = closed.getAsJsonObject("data").getAsJsonObject("highPressureTrip");
+    JsonArray flows = trip.getAsJsonArray("blowdownFlow_kg_h");
+    assertEquals(301, flows.size());
+    assertEquals(0.0, flows.get(15).getAsDouble(), 0.0);
+    double mass = 0.0;
+    double peak = 0.0;
+    for (int i = 1; i < flows.size(); i++) {
+      mass += flows.get(i).getAsDouble() / 3600.0;
+      peak = Math.max(peak, flows.get(i).getAsDouble());
+    }
+    assertEquals(peak, trip.get("blowdownPeakFlow_kg_h").getAsDouble(), 1e-6);
+    assertEquals(mass, trip.get("blowdownMass_kg").getAsDouble(), 1e-6);
+    assertTrue(peak > 50000.0 && mass > 250.0, trip::toString);
+    assertTrue(!closed.get("warnings").toString().contains("BDV"), () -> closed.get("warnings").toString());
+  }
+
+  /** An open blowdown valve that cannot empty the vessel gives a warning and not a passed quality gate. */
+  @Test
+  void blowdownWithoutFlowIsReported() {
+    JsonObject noCapacity = runBlowdown("SP.split0", "SP.split1", 0.0, "'outletPressure':1.5,'cv':0,'openingTime':2");
+    assertTrue(noCapacity.get("warnings").toString().contains("BDV: open with no flow at 16.0 s"),
+        noCapacity::toString);
+    assertEquals("warning", noCapacity.getAsJsonObject("qualityGate").get("verdict").getAsString());
+
+    JsonObject noBackPressure = runBlowdown("SP.split0", "SP.split1", 0.0, "'cv':60,'openingTime':2");
+    assertTrue(noBackPressure.get("warnings").toString().contains("BDV: opened, but its outlet pressure"),
+        noBackPressure::toString);
+    assertEquals("warning", noBackPressure.getAsJsonObject("qualityGate").get("verdict").getAsString());
+  }
+
+  /** Two valves on one stream overwrite each other's flow, so the run must stop with advice. */
+  @Test
+  void valvesOnTheSameStreamAreRefused() {
+    JsonObject result = runBlowdown("V.gasOut", "V.gasOut", 0.0, "'outletPressure':1.5,'cv':60");
+    assertEquals("error", result.get("status").getAsString());
+    JsonObject error = result.getAsJsonArray("errors").get(0).getAsJsonObject();
+    assertEquals("SHARED_VALVE_INLET", error.get("code").getAsString());
+    assertTrue(error.get("message").getAsString().contains("'PV' and 'BDV'"), error::toString);
+    assertTrue(error.get("remediation").getAsString().contains("Splitter"), error::toString);
+  }
 }

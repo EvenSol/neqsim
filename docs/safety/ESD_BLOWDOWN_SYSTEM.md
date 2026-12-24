@@ -89,6 +89,11 @@ if (bdValve.isActivated()) {
 }
 ```
 
+**In a `ProcessSystem` run:** set Cv and outlet pressure on the blowdown valve itself, as shown in
+[Blowdown valve in a dynamic run](../process/equipment/valves.md#blowdown-valve-in-a-dynamic-run). The valve can start with a split
+factor of 0. The test described on this page steps the units one by one and connects the orifice directly to the blowdown stream.
+A valve followed by an orifice gives no flow in `ProcessSystem.runTransient`, because no volume between them sets the pressure there.
+
 ### 2. PushButton Instrument
 **Location:** `src/main/java/neqsim/process/measurementdevice/PushButton.java`
 

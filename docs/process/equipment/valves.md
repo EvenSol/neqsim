@@ -260,6 +260,34 @@ double targetOpening = valve.getTargetPercentValveOpening();
 For an on/off emergency function with a prescribed stroke time, use `ESDValve`.
 For blowdown activation logic, use `BlowdownValve`.
 
+## Blowdown valve in a dynamic run
+
+A `BlowdownValve` starts closed, so its branch has no flow before the trip. While it is open, it calculates
+its flow from Cv and the pressure difference, also when the branch was dry. An ordinary `ThrottlingValve`
+with a dry inlet stays dry.
+
+```java
+Splitter splitter = new Splitter("Gas Splitter", separator.getGasOutStream(), 2);
+splitter.setSplitFactors(new double[] {1.0, 0.0}); // the blowdown valve is closed
+
+ThrottlingValve processValve = new ThrottlingValve("PV-101", splitter.getSplitStream(0));
+processValve.setOutletPressure(30.0);
+
+BlowdownValve blowdownValve = new BlowdownValve("BD-101", splitter.getSplitStream(1));
+blowdownValve.setOpeningTime(5.0);
+blowdownValve.setCv(60.0);
+blowdownValve.setOutletPressure(1.5);
+```
+
+Add the units to a `ProcessSystem` and run it to steady state. For a vessel with dry gas, call
+`separator.prepareDryGasStartup()`, or half of the vessel counts as liquid volume. Switch the units to dynamic
+calculation, call `blowdownValve.activate()` and step with `runTransient`. `BlowdownValveTransientFlowTest` runs this example.
+
+- Set the Cv and the outlet pressure on the blowdown valve itself, and let the Cv cover valve and orifice together.
+  A second restriction after the valve gives no flow, because no volume between the two sets the pressure there.
+- Give each valve its own splitter branch. In a dynamic run a valve writes its flow to its inlet stream, so two valves
+  on one stream overwrite each other.
+
 ## Transient safety valve lift
 
 With steady-state calculation disabled, `SafetyValve` opens linearly from

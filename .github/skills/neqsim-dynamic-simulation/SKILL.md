@@ -1165,6 +1165,11 @@ bdv.setCv(500.0);  // Valve Cv
 // Or use step change in valve opening
 ```
 
+With a normally closed `BlowdownValve` next to a process valve, put both behind a `Splitter`: two valves on one stream
+overwrite each other's flow, and `runDynamic` refuses it (`SHARED_VALVE_INLET`). The blowdown branch can start with split
+factor 0. Set Cv (valve and orifice together) and outlet pressure on the `BlowdownValve` itself; a restriction in series after
+it gives no flow. An ordinary `ThrottlingValve` with a dry inlet stays dry.
+
 ## Transfer Function Blocks
 
 For more advanced control logic:

@@ -13,6 +13,8 @@ import neqsim.mcp.model.ApiEnvelope;
 import neqsim.mcp.model.ResultProvenance;
 import neqsim.process.equipment.ProcessEquipmentInterface;
 import neqsim.process.equipment.separator.Separator;
+import neqsim.process.equipment.stream.StreamInterface;
+import neqsim.process.equipment.valve.ThrottlingValve;
 import neqsim.process.measurementdevice.LevelTransmitter;
 import neqsim.process.measurementdevice.MeasurementDeviceInterface;
 import neqsim.process.measurementdevice.PressureTransmitter;
@@ -184,6 +186,11 @@ public class DynamicRunner {
             "Validate the process definition and retry.");
       }
 
+      String sharedInlet = findSharedValveInlet(process);
+      if (sharedInlet != null) {
+        return sharedInletError(sharedInlet);
+      }
+
       // --- Instrument with controllers ---
       double[] timeGrid;
       double timeStep;
@@ -319,6 +326,7 @@ public class DynamicRunner {
       }
       data.add("transmitters", seriesObj);
       checkControllerLimits(data, warnings);
+      scenario.addWarnings(warnings);
 
       // Controller info
       java.util.Map<String, neqsim.process.controllerdevice.ControllerDeviceInterface> controllers = helper
@@ -406,6 +414,12 @@ public class DynamicRunner {
     }
 
     java.util.List<String> areaNames = model.getProcessSystemNames();
+    for (String areaName : areaNames) {
+      String sharedInlet = findSharedValveInlet(model.get(areaName));
+      if (sharedInlet != null) {
+        return sharedInletError("Area '" + areaName + "': " + sharedInlet);
+      }
+    }
     JsonArray areas = new JsonArray();
     JsonObject areaTimes = new JsonObject();
     JsonObject capabilities = new JsonObject();
@@ -481,6 +495,46 @@ public class DynamicRunner {
         ApiEnvelope.qualityGate("warning",
             "Transactional area stepping passed; area-qualified instrumentation and events remain pending", true));
     return GSON.toJson(response);
+  }
+
+  /**
+   * Finds two valves that take their flow from the same stream object.
+   *
+   * <p>
+   * In a dynamic run each valve calculates its own flow and writes it to its inlet stream. With two valves on one
+   * stream the last one overwrites the first, so the vessel loses only one of the flows. A splitter gives each valve
+   * its own branch and adds the flows. Streams are compared by identity, because equal streams with separate storage
+   * are fine.
+   * </p>
+   *
+   * @param process initialized process
+   * @return description of the first conflict, or null when every valve has its own inlet stream
+   */
+  private static String findSharedValveInlet(ProcessSystem process) {
+    java.util.Map<StreamInterface, String> valveByInlet = new java.util.IdentityHashMap<StreamInterface, String>();
+    for (ProcessEquipmentInterface unit : process.getUnitOperations()) {
+      if (unit instanceof ThrottlingValve && ((ThrottlingValve) unit).getInletStream() != null) {
+        StreamInterface inlet = ((ThrottlingValve) unit).getInletStream();
+        String earlier = valveByInlet.putIfAbsent(inlet, unit.getName());
+        if (earlier != null) {
+          return "Valves '" + earlier + "' and '" + unit.getName() + "' are connected to the same stream '"
+              + inlet.getName() + "', so a dynamic run would count only one of their flows";
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Creates the reply for valves that share an inlet stream.
+   *
+   * @param message description of the conflict
+   * @return the error JSON string
+   */
+  private static String sharedInletError(String message) {
+    return errorJson("SHARED_VALVE_INLET", message,
+        "Add a Splitter on that stream and connect each valve to its own outlet, for example 'SP.split0' and 'SP.split1'."
+            + " A valve that is closed at the start can have split factor 0.");
   }
 
   /**

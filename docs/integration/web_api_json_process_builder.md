@@ -930,6 +930,15 @@ calculator has set a flow target. Select a single controller for each final elem
 
 Use a process-level `highPressureTrip` with `stream`, `setpoint_bara`, `esdValve`
 and optional `blowdownValve` to latch a shutdown and record actual valve travel.
+With a blowdown valve, the reply has `blowdownFlow_kg_h` on the time grid,
+`blowdownPeakFlow_kg_h` and `blowdownMass_kg`. The mass is the sum of flow times step
+length after time zero. `runDynamic` gives a warning when the valve is open without flow
+although the pressure before it is higher than after it, and when it has no lower outlet
+pressure to blow down to. Set `outletPressure` and `cv` on the `BlowdownValve` itself.
+
+Connect the control valve and the blowdown valve to separate outlets of a `Splitter`.
+The split factor of the closed blowdown valve can be 0. Two valves on the same stream
+stop with the error `SHARED_VALVE_INLET`, because only one of the flows would be counted.
 For voted protection, add an entry of this form to `controlPhilosophy.pressureProtection`.
 
 ```json

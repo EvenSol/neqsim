@@ -1,6 +1,7 @@
 package neqsim.mcp.runners;
 
 import java.util.Arrays;
+import java.util.Locale;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import neqsim.process.equipment.ProcessEquipmentInterface;
@@ -17,6 +18,11 @@ import neqsim.process.processmodel.ProcessSystem;
  * @version 1.0
  */
 final class DynamicBoundaryScenario {
+  /** Flow in kg/hr that counts as no flow. */
+  private static final double NO_FLOW_KG_H = 1.0e-9;
+  /** Inlet pressure relative to outlet pressure above which an open valve must have flow. */
+  private static final double DRIVING_PRESSURE_RATIO = 1.01;
+
   private StreamInterface feed;
   private double[] times;
   private double[] pressures;
@@ -25,6 +31,13 @@ final class DynamicBoundaryScenario {
   private ESDValve valve;
   private BlowdownValve blowdown;
   private final JsonArray blowdownOpening = new JsonArray();
+  private final JsonArray blowdownFlow = new JsonArray();
+  private double blowdownPeakFlow;
+  private double blowdownMass;
+  private double previousTime;
+  private boolean blowdownOpened;
+  private boolean blowdownCanEmptyVessel;
+  private String blockedBlowdown;
   private double setpoint;
   private Double tripTime;
   private final JsonArray pressureSeries = new JsonArray();
@@ -77,6 +90,7 @@ final class DynamicBoundaryScenario {
           throw new IllegalArgumentException("highPressureTrip.blowdownValve must name a BlowdownValve");
         }
         blowdown = (BlowdownValve) bdv;
+        blowdownCanEmptyVessel = hasDrivingPressure();
       }
     }
   }
@@ -173,10 +187,67 @@ final class DynamicBoundaryScenario {
         }
       }
       if (blowdown != null) {
-        blowdownOpening.add(blowdown.getPercentValveOpening());
+        recordBlowdown(time);
       }
       pressureSeries.add(pressure);
       openingSeries.add(valve.getPercentValveOpening());
+    }
+  }
+
+  /**
+   * Records opening and flow of the blowdown valve, and adds up the mass sent to the flare.
+   *
+   * <p>
+   * The flow is the one calculated for the step that ends at the sample time, so flow times step length is the mass of
+   * that step. The steady-state flow at time zero is recorded but not counted.
+   * </p>
+   *
+   * @param time sample time in seconds
+   */
+  private void recordBlowdown(double time) {
+    double opening = blowdown.getPercentValveOpening();
+    double flow = blowdown.getOutletStream().getFlowRate("kg/hr");
+    blowdownOpening.add(opening);
+    blowdownFlow.add(flow);
+    if (time > previousTime) {
+      blowdownPeakFlow = Math.max(blowdownPeakFlow, flow);
+      blowdownMass += flow * (time - previousTime) / 3600.0;
+    }
+    previousTime = time;
+    if (opening <= 0.0) {
+      return;
+    }
+    blowdownOpened = true;
+    if (blockedBlowdown == null && flow <= NO_FLOW_KG_H && hasDrivingPressure()) {
+      blockedBlowdown = String.format(Locale.ROOT,
+          "open with no flow at %s s, with %.4g bara before and %.4g bara after the valve. "
+              + "The vessel is not emptied through it. Check cv and the inlet connection",
+          time, blowdown.getInletStream().getPressure("bara"), blowdown.getOutletStream().getPressure("bara"));
+    }
+  }
+
+  /**
+   * Checks whether the pressure before the blowdown valve is clearly above the pressure after it.
+   *
+   * @return true when an open valve must have flow
+   */
+  private boolean hasDrivingPressure() {
+    return blowdown.getInletStream().getPressure("bara") > DRIVING_PRESSURE_RATIO
+        * blowdown.getOutletStream().getPressure("bara");
+  }
+
+  /**
+   * Reports a blowdown valve that opened without emptying anything, because valve travel alone does not prove flow.
+   *
+   * @param warnings review findings of the dynamic run
+   */
+  void addWarnings(JsonArray warnings) {
+    if (blockedBlowdown != null) {
+      warnings.add(blowdown.getName() + ": " + blockedBlowdown);
+    } else if (blowdownOpened && !blowdownCanEmptyVessel) {
+      warnings.add(blowdown.getName() + ": opened, but its outlet pressure was not below the vessel pressure at "
+          + "the start, so it cannot empty the vessel. Set outletPressure and cv on the blowdown valve itself, "
+          + "not on a valve after it");
     }
   }
 
@@ -208,6 +279,9 @@ final class DynamicBoundaryScenario {
       if (blowdown != null) {
         trip.addProperty("blowdownValve", blowdown.getName());
         trip.add("blowdownOpening_percent", blowdownOpening);
+        trip.add("blowdownFlow_kg_h", blowdownFlow);
+        trip.addProperty("blowdownPeakFlow_kg_h", blowdownPeakFlow);
+        trip.addProperty("blowdownMass_kg", blowdownMass);
       }
       data.add("highPressureTrip", trip);
     }

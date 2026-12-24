@@ -1,6 +1,8 @@
 package neqsim.process.equipment.valve;
 
 import java.util.UUID;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import neqsim.process.equipment.stream.StreamInterface;
 
 /**
@@ -22,33 +24,29 @@ import neqsim.process.equipment.stream.StreamInterface;
  * </ul>
  *
  * <p>
- * Typical usage in ESD system:
+ * Typical usage in ESD system. The Cv and outlet pressure of the blowdown valve describe the whole restriction between
+ * the vessel and the flare header, including a downstream orifice. A separate restriction after the valve does not work
+ * in a dynamic run, because no volume between the two sets the pressure there.
  *
  * <pre>
- * // Create separator with gas outlet
- * Separator separator = new Separator("HP Separator", feedStream);
- * separator.run();
+ * // Split the gas outlet: one branch to the process and one to the blowdown valve
+ * Splitter splitter = new Splitter("Gas Splitter", separator.getGasOutStream(), 2);
+ * splitter.setSplitFactors(new double[] {1.0, 0.0}); // the blowdown valve is closed
  *
- * // Split gas outlet - one to normal process, one to blowdown
- * Splitter splitter = new Splitter("Gas Splitter", separator.getGasOutStream());
- * splitter.setSplitFactors(new double[] {1.0, 0.0}); // Initially all to process
+ * ThrottlingValve processValve = new ThrottlingValve("PV-101", splitter.getSplitStream(0));
+ * processValve.setOutletPressure(30.0);
  *
- * // Create blowdown valve (normally closed)
  * BlowdownValve bdValve = new BlowdownValve("BD-101", splitter.getSplitStream(1));
  * bdValve.setOpeningTime(5.0); // 5 seconds to fully open
+ * bdValve.setCv(60.0); // valve and orifice together
+ * bdValve.setOutletPressure(1.5); // flare header pressure
  *
- * // Create orifice to control blowdown flow rate
- * ThrottlingValve orifice = new ThrottlingValve("BD Orifice", bdValve.getOutletStream());
- * orifice.setCv(150.0); // Size for controlled depressurization
- * orifice.setOutletPressure(1.5); // Flare header pressure
+ * // After the steady-state run: separator.prepareDryGasStartup() for a vessel with dry gas, and dynamic calculation
+ * // for all units. Then in an emergency
+ * bdValve.activate();
  *
- * // In emergency situation
- * bdValve.activate(); // Open blowdown valve
- * splitter.setSplitFactors(new double[] {0.0, 1.0}); // Redirect flow to blowdown
- *
- * // In dynamic simulation loop
+ * // Each step opens the valve further, and the flow follows from Cv and the pressure difference
  * system.runTransient(dt, UUID.randomUUID());
- * // Valve gradually opens and gas flows to flare through orifice
  * </pre>
  *
  * @author ESOL
@@ -57,6 +55,8 @@ import neqsim.process.equipment.stream.StreamInterface;
 public class BlowdownValve extends ThrottlingValve {
   /** Serialization version UID. */
   private static final long serialVersionUID = 1000;
+  /** Logger object for class. */
+  private static final Logger logger = LogManager.getLogger(BlowdownValve.class);
   /** Last physical-step identity that advanced the blowdown actuator state machine. */
   private UUID lastSafetyStepId = null;
 
@@ -139,6 +139,29 @@ public class BlowdownValve extends ThrottlingValve {
       timeElapsed = 0.0;
       // Start opening the valve
       setPercentValveOpening(0.0);
+      warnWithoutDrivingPressure();
+    }
+  }
+
+  /**
+   * Logs a warning when the outlet pressure is not below the inlet pressure, because the valve then gives no flow.
+   *
+   * <p>
+   * The usual reason is a missing outlet pressure. The outlet then has the pressure of the steady-state inlet.
+   * </p>
+   */
+  private void warnWithoutDrivingPressure() {
+    if (inStream == null || inStream.getThermoSystem() == null || outStream == null
+        || outStream.getThermoSystem() == null) {
+      return;
+    }
+    double inletPressure = inStream.getPressure("bara");
+    double outletPressure = outStream.getPressure("bara");
+    if (outletPressure >= inletPressure) {
+      logger.warn(
+          "Blowdown valve '{}' gives no flow: outlet pressure {} bara is not below inlet pressure {} bara. "
+              + "Set the outlet pressure and Cv on the blowdown valve itself.",
+          getName(), outletPressure, inletPressure);
     }
   }
 
@@ -214,6 +237,22 @@ public class BlowdownValve extends ThrottlingValve {
 
     // Run base class transient calculation
     super.runTransient(dt, id);
+  }
+
+  /**
+   * An open blowdown valve is driven by pressure, also when it had no flow before it opened.
+   *
+   * <p>
+   * An ordinary valve with a dry inlet stays dry, because no flow normally means that nothing arrives from upstream. A
+   * blowdown valve is different: it is closed in normal operation, so the zero flow comes from the valve itself. Once
+   * it is open, the flow follows from Cv and the pressure difference. A closed valve keeps the ordinary dry behaviour.
+   * </p>
+   *
+   * @return true while the valve is partly or fully open
+   */
+  @Override
+  protected boolean isZeroFlowPressureBoundaryEnabled() {
+    return getPercentValveOpening() > 0.0;
   }
 
   /** {@inheritDoc} */

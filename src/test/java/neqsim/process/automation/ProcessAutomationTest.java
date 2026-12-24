@@ -1470,6 +1470,26 @@ class ProcessAutomationTest {
   }
 
   @Test
+  void testEvaluateGivesNoReadbacksForFailedRunAndRecovers() {
+    java.util.List<String> readbacks = java.util.Arrays.asList("Compressor.power");
+    double[] pressures = {110.0, -5.0, 110.0};
+    com.google.gson.JsonObject[] trials = new com.google.gson.JsonObject[pressures.length];
+    for (int i = 0; i < pressures.length; i++) {
+      trials[i] = com.google.gson.JsonParser.parseString(
+          automation.evaluate(java.util.Collections.singletonMap("Compressor.outletPressure", pressures[i]), "bara",
+              readbacks, "kW", 30, 5.0e-3))
+          .getAsJsonObject();
+    }
+    assertFalse(trials[1].get("feasible").getAsBoolean());
+    assertEquals(0, trials[1].getAsJsonObject("readbacks").size());
+    assertTrue(trials[1].getAsJsonObject("readbackErrors").has("Compressor.power"));
+    assertTrue(trials[2].get("feasible").getAsBoolean());
+    double power = trials[0].getAsJsonObject("readbacks").get("Compressor.power").getAsDouble();
+    assertTrue(power > 0.0);
+    assertEquals(power, trials[2].getAsJsonObject("readbacks").get("Compressor.power").getAsDouble(), power * 1.0e-9);
+  }
+
+  @Test
   void testEvaluateReadbackErrorCaptured() {
     String json = automation.evaluate(null, null, java.util.Arrays.asList("NoSuchUnit.bar"), null, 30, 5.0e-3);
     com.google.gson.JsonObject root = com.google.gson.JsonParser.parseString(json).getAsJsonObject();

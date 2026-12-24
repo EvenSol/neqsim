@@ -110,6 +110,67 @@ class SessionRunnerTest {
   }
 
   @Test
+  void testFailedModifyIsTakenBack() {
+    String sessionId = createCompressorSession();
+    double power = compressorPower(sessionId);
+    assertTrue(power > 0.0);
+    // An accepted change must survive when a later change is taken back.
+    assertEquals("success", modify(sessionId, 90.0, true).get("status").getAsString());
+    double acceptedPower = compressorPower(sessionId);
+    assertTrue(acceptedPower < power);
+
+    JsonObject refused = modify(sessionId, -5.0, true);
+    assertEquals("error", refused.get("status").getAsString());
+    String message = errorMessage(refused);
+    assertTrue(message.contains("Compressor"), message);
+    assertTrue(message.contains("taken back"), message);
+    assertEquals(acceptedPower, compressorPower(sessionId), acceptedPower * 1.0e-9);
+    assertEquals("success", command(sessionId, "\"action\": \"run\"").get("status").getAsString());
+    assertEquals(acceptedPower, compressorPower(sessionId), acceptedPower * 1.0e-9);
+
+    refused = command(sessionId,
+        "\"action\": \"setValues\", \"updates\": {\"Compressor.outletPressure\": -5.0}," + "\"unit\": \"bara\"");
+    assertEquals("error", refused.get("status").getAsString());
+    assertEquals(acceptedPower, compressorPower(sessionId), acceptedPower * 1.0e-9);
+  }
+
+  @Test
+  void testChangeIsKeptWhenThePreviousValuesFailToo() {
+    String sessionId = createCompressorSession();
+    double power = compressorPower(sessionId);
+    // Written without a run, so the bad pressure is an accepted write.
+    assertEquals("success", modify(sessionId, -5.0, false).get("status").getAsString());
+    JsonObject refused = modify(sessionId, -6.0, true);
+    assertEquals("error", refused.get("status").getAsString());
+    assertTrue(errorMessage(refused).contains("holds the new value"), errorMessage(refused));
+    assertEquals("success", modify(sessionId, 100.0, true).get("status").getAsString());
+    assertEquals(power, compressorPower(sessionId), power * 1.0e-9);
+  }
+
+  /** Changes the outlet pressure in bara. */
+  private static JsonObject modify(String sessionId, double pressure, boolean autoRun) {
+    return command(sessionId, "\"action\": \"modify\", \"address\": \"Compressor.outletPressure\", \"value\": "
+        + pressure + ", \"unit\": \"bara\", \"autoRun\": " + autoRun);
+  }
+
+  /** Reads the compressor power in kW without running. */
+  private static double compressorPower(String sessionId) {
+    return command(sessionId, "\"action\": \"getValues\", \"addresses\": [\"Compressor.power\"], \"unit\": \"kW\"")
+        .getAsJsonObject("values").get("Compressor.power").getAsDouble();
+  }
+
+  /** Sends one command to a session. */
+  private static JsonObject command(String sessionId, String fields) {
+    return JsonParser.parseString(SessionRunner.run("{\"sessionId\": \"" + sessionId + "\", " + fields + "}"))
+        .getAsJsonObject();
+  }
+
+  /** Returns the message of the first error. */
+  private static String errorMessage(JsonObject response) {
+    return response.getAsJsonArray("errors").get(0).getAsJsonObject().get("message").getAsString();
+  }
+
+  @Test
   void testSessionAdjustables() {
     String sessionId = createCompressorSession();
     String json = "{\"action\": \"adjustables\", \"sessionId\": \"" + sessionId + "\"}";

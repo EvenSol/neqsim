@@ -63,6 +63,15 @@ System.out.println("Outlet temperature: " + outletT + " °C");
 
 ---
 
+### When a run is refused
+
+An outlet pressure that is not a finite pressure above 0 bara is refused with an `IllegalArgumentException`
+that names the compressor and the value. The same applies to a compression ratio that leads to such a pressure.
+
+A run that throws, for any reason, does not change the results. Power, head and outlet stream are still
+those of the last good run, and `needRecalculation()` returns `true` until a run succeeds. If no run has
+succeeded yet, the power is `NaN`. Always check the run status or the exception before reading results.
+
 ## Calculation Methods
 
 For single-phase inlets, `setUseGERG2008(true)`, `setUseLeachman(true)` or

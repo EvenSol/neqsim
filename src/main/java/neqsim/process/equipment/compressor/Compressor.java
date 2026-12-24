@@ -1525,9 +1525,155 @@ public class Compressor extends TwoPortEquipment
     return Math.max(MIN_ENTROPY_FLASH_TOLERANCE, Math.abs(targetEntropy) * RELATIVE_ENTROPY_FLASH_TOLERANCE);
   }
 
-  /** {@inheritDoc} */
+  /**
+   * {@inheritDoc}
+   *
+   * <p>
+   * The calculation replaces the working fluid before all inputs are known to be usable. A run that throws therefore
+   * puts back the previous result and forgets the accepted inputs. Power, head and outlet stream then still describe
+   * the same state, and the next run always calculates, also when it uses the same inputs as the last good run.
+   * </p>
+   *
+   * @throws IllegalArgumentException if the outlet pressure setpoint is not a finite pressure above 0 bara
+   */
   @Override
   public void run(UUID id) {
+    synchronized (operatingPointLock) {
+      OperatingState previousState = new OperatingState(this);
+      lastInletComposition = null;
+      boolean completed = false;
+      try {
+        calculateOperatingPoint(id);
+        completed = true;
+      } finally {
+        if (!completed) {
+          previousState.restore(this);
+          lastInletComposition = null;
+        }
+      }
+    }
+  }
+
+  /**
+   * Refuses an outlet pressure that no flash can use, before the working fluid is moved to it.
+   *
+   * @throws IllegalArgumentException if the setpoint is not a finite pressure above 0 bara
+   */
+  private void requireUsableOutletPressure() {
+    double outletPressure = new neqsim.util.unit.PressureUnit(pressure, pressureUnit).getValue("bara");
+    if (!Double.isFinite(outletPressure) || outletPressure <= 0.0) {
+      throw new IllegalArgumentException("Outlet pressure of compressor " + getName()
+          + " must be a finite pressure above 0 bara, but is " + pressure + " " + pressureUnit);
+    }
+  }
+
+  /**
+   * The calculated result, and the inputs that a calculation can overwrite, as they were before a run.
+   *
+   * <p>
+   * Only references and numbers are kept. That is enough, because a run works on its own clone of the inlet fluid and
+   * never changes the fluid of the previous result.
+   * </p>
+   */
+  private static final class OperatingState {
+    /** Fluid of the compressor. */
+    private final SystemInterface fluid;
+    /** Outlet stream whose fluid is restored. */
+    private final StreamInterface outlet;
+    /** Fluid of the outlet stream. */
+    private final SystemInterface outletFluid;
+    /** Pressure setpoint and its unit. */
+    private final double pressure;
+    /** Unit of the pressure setpoint. */
+    private final String pressureUnit;
+    /** Inlet enthalpy in J. */
+    private final double inletEnthalpy;
+    /** Power in W. */
+    private final double power;
+    /** Speed in rpm. */
+    private final double speed;
+    /** Isentropic efficiency as a fraction. */
+    private final double isentropicEfficiency;
+    /** Polytropic efficiency as a fraction. */
+    private final double polytropicEfficiency;
+    /** Polytropic head in the unit of the chart. */
+    private final double polytropicHead;
+    /** Polytropic head in kJ/kg. */
+    private final double polytropicFluidHead;
+    /** Polytropic head in metres. */
+    private final double polytropicHeadMeter;
+    /** Polytropic exponent. */
+    private final double polytropicExponent;
+    /** Achieved compression ratio. */
+    private final double actualCompressionRatio;
+    /** Recycle fraction of the anti-surge control. */
+    private final double surgeFraction;
+    /** Efficiency in the mode that was not specified. */
+    private final Double alternateEfficiency;
+    /** Whether the compressor was in operation. */
+    private final boolean active;
+
+    /**
+     * Records the current state.
+     *
+     * @param compressor compressor to record
+     */
+    private OperatingState(Compressor compressor) {
+      fluid = compressor.thermoSystem;
+      outlet = compressor.outStream;
+      outletFluid = outlet == null ? null : outlet.getThermoSystem();
+      pressure = compressor.pressure;
+      pressureUnit = compressor.pressureUnit;
+      inletEnthalpy = compressor.inletEnthalpy;
+      power = compressor.dH;
+      speed = compressor.speed;
+      isentropicEfficiency = compressor.isentropicEfficiency;
+      polytropicEfficiency = compressor.polytropicEfficiency;
+      polytropicHead = compressor.polytropicHead;
+      polytropicFluidHead = compressor.polytropicFluidHead;
+      polytropicHeadMeter = compressor.polytropicHeadMeter;
+      polytropicExponent = compressor.polytropicExponent;
+      actualCompressionRatio = compressor.actualCompressionRatio;
+      surgeFraction = compressor.getAntiSurge().getCurrentSurgeFraction();
+      alternateEfficiency = compressor.alternateEfficiency;
+      active = compressor.isActive();
+    }
+
+    /**
+     * Puts the recorded state back.
+     *
+     * @param compressor compressor whose run failed
+     */
+    private void restore(Compressor compressor) {
+      // Without an earlier result, the compressor holds the inlet fluid and has no power.
+      compressor.thermoSystem = fluid != null ? fluid : compressor.inStream.getThermoSystem().clone();
+      if (outlet != null && outlet.getThermoSystem() != outletFluid) {
+        outlet.setThermoSystem(outletFluid);
+      }
+      compressor.pressure = pressure;
+      compressor.pressureUnit = pressureUnit;
+      compressor.inletEnthalpy = fluid != null ? inletEnthalpy : Double.NaN;
+      compressor.dH = power;
+      compressor.speed = speed;
+      compressor.isentropicEfficiency = isentropicEfficiency;
+      compressor.polytropicEfficiency = polytropicEfficiency;
+      compressor.polytropicHead = polytropicHead;
+      compressor.polytropicFluidHead = polytropicFluidHead;
+      compressor.polytropicHeadMeter = polytropicHeadMeter;
+      compressor.polytropicExponent = polytropicExponent;
+      compressor.actualCompressionRatio = actualCompressionRatio;
+      compressor.getAntiSurge().setCurrentSurgeFraction(surgeFraction);
+      compressor.alternateEfficiency = alternateEfficiency;
+      compressor.isActive(active);
+    }
+  }
+
+  /**
+   * Calculates the operating point. {@link #run(UUID)} holds the lock and handles a failed calculation.
+   *
+   * @param id calculation identifier
+   */
+  private void calculateOperatingPoint(UUID id) {
     synchronized (operatingPointLock) {
       alternateEfficiency = null;
       DoubleUnaryOperator targetPressureHead = speedReplayHead;
@@ -1666,6 +1812,10 @@ public class Compressor extends TwoPortEquipment
           outpres = maxOutletPressure;
         }
         setOutletPressure(outpres);
+      }
+      // The pressure is a result, not a setpoint, when it follows from the power or from an active chart.
+      if (!isCalcPressureOut() && (useOutTemperature || !compressorChart.isUseCompressorChart())) {
+        requireUsableOutletPressure();
       }
       if (isCalcPressureOut()) {
         thermoSystem.getFlowRate("m3/hr");

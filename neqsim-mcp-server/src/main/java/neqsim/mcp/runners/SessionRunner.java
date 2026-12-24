@@ -301,6 +301,7 @@ public final class SessionRunner {
       return errorJson("NO_PROCESS", "No process in session", "Add equipment first");
     }
 
+    Map<String, Consumer<ProcessSystem>> previousOverrides = new LinkedHashMap<>(state.overrides);
     try {
       state.process.getAutomation().setVariableValue(address, value, unit);
       state.remember(address, value, unit);
@@ -312,7 +313,10 @@ public final class SessionRunner {
     state.lastAccess = System.currentTimeMillis();
 
     if (autoRun) {
-      state.process.getAutomation().run();
+      String failure = solve(state.process);
+      if (failure != null) {
+        return refusedChange(state, previousOverrides, "setting " + address + " to " + value + " " + unit, failure);
+      }
       state.hasRun = true;
       state.runCount++;
     }
@@ -336,6 +340,86 @@ public final class SessionRunner {
     }
 
     return GSON.toJson(response);
+  }
+
+  /**
+   * Runs a process and reports why it failed, instead of throwing.
+   *
+   * @param process process to run
+   * @return the reason of the failure, or null when the process was solved
+   */
+  private static String solve(ProcessSystem process) {
+    String thrown = null;
+    try {
+      process.getAutomation().run();
+    } catch (RuntimeException e) {
+      thrown = e.getMessage() == null ? e.toString() : e.getMessage();
+    }
+    if (thrown == null && process.getRunStatus().isSuccess()) {
+      return null;
+    }
+    String failedUnit = process.getRunStatus().getFailedUnitName();
+    String unitError = process.getRunStatus().getFailedUnitError();
+    if (failedUnit != null && unitError != null) {
+      return failedUnit + ": " + unitError;
+    }
+    return thrown != null ? thrown : "the process did not converge";
+  }
+
+  /**
+   * Answers a change that the process could not be solved with, and takes the change back.
+   *
+   * <p>
+   * Writing the old number back is not enough, because a write can also change how a unit is specified, for example
+   * from duty to outlet temperature. The process is therefore built again from its definition with the earlier writes.
+   * When that process does not solve either, the change is not the only cause. The session then keeps it, so that a
+   * user can correct several inputs one by one.
+   * </p>
+   *
+   * @param state session that was changed
+   * @param previousOverrides accepted writes before the change
+   * @param change description of the change
+   * @param failure reason why the run failed
+   * @return error response that says which values the session holds
+   */
+  private static String refusedChange(SessionState state, Map<String, Consumer<ProcessSystem>> previousOverrides,
+      String change, String failure) {
+    ProcessSystem previous = rebuild(state.definition, previousOverrides);
+    state.lastAccess = System.currentTimeMillis();
+    String message = "Simulation failed after " + change.trim() + ". Reason: " + failure + ". ";
+    if (previous == null) {
+      return errorJson("RUN_ERROR",
+          message + "The session holds the new value and has no valid result, because it could not be solved with the "
+              + "previous value either.",
+          "Correct the inputs with 'modify' or 'setValues'. Do not use results from this session before a run succeeds.");
+    }
+    state.process = previous;
+    state.overrides.clear();
+    state.overrides.putAll(previousOverrides);
+    return errorJson("RUN_ERROR",
+        message + "The change was taken back and the session was solved with the previous value.",
+        "Use a value that the equipment can run with.");
+  }
+
+  /**
+   * Builds and solves a session process from its definition and the accepted writes.
+   *
+   * @param definition construction input of the session
+   * @param overrides accepted writes in the order they were made
+   * @return the solved process, or null when it can not be built or solved
+   */
+  private static ProcessSystem rebuild(JsonObject definition, Map<String, Consumer<ProcessSystem>> overrides) {
+    try {
+      SimulationResult result = ProcessSystem.fromJsonAndRun(GSON.toJson(definition));
+      if (result.isError()) {
+        return null;
+      }
+      ProcessSystem process = result.getProcessSystem();
+      overrides.values().forEach(write -> write.accept(process));
+      return overrides.isEmpty() || solve(process) == null ? process : null;
+    } catch (RuntimeException e) {
+      return null;
+    }
   }
 
   /**
@@ -447,6 +531,7 @@ public final class SessionRunner {
     boolean runAfter = !input.has("runAfter") || input.get("runAfter").getAsBoolean();
 
     neqsim.process.automation.ProcessAutomation auto = state.process.getAutomation();
+    Map<String, Consumer<ProcessSystem>> previousOverrides = new LinkedHashMap<>(state.overrides);
     int set = 0;
     for (Map.Entry<String, Double> update : updates.entrySet()) {
       String address = update.getKey();
@@ -458,7 +543,11 @@ public final class SessionRunner {
     }
     boolean ran = runAfter && set > 0;
     if (ran) {
-      auto.run();
+      String failure = solve(state.process);
+      if (failure != null) {
+        return refusedChange(state, previousOverrides, "setting " + updates + " " + (unit == null ? "" : unit),
+            failure);
+      }
       state.hasRun = true;
       state.runCount++;
     }

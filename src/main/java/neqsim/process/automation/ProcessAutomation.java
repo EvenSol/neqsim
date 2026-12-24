@@ -2795,7 +2795,8 @@ public class ProcessAutomation {
    * {@code maxError}</li>
    * <li>{@code setpointsApplied} &mdash; map of address &rarr; value that were set</li>
    * <li>{@code setpointsRejected} &mdash; map of address &rarr; rejection reason</li>
-   * <li>{@code readbacks} &mdash; map of address &rarr; value for successfully read outputs</li>
+   * <li>{@code readbacks} &mdash; map of address &rarr; value for successfully read outputs; empty when the run failed,
+   * because the units then hold values from different calculations</li>
    * <li>{@code readbackErrors} &mdash; map of address &rarr; reason for unreadable outputs</li>
    * </ul>
    *
@@ -2868,11 +2869,17 @@ public class ProcessAutomation {
     boolean feasible = runSucceeded && converged && !runFailed && rejected.size() == 0;
     root.addProperty("feasible", feasible);
 
-    // 3) Read back objectives / constraints, capturing per-address failures.
+    // 3) Read back objectives / constraints, capturing per-address failures. After a failed run the units hold values
+    // from different calculations, so no value is given for the trial.
+    boolean solved = runSucceeded && !runFailed;
     com.google.gson.JsonObject reads = new com.google.gson.JsonObject();
     com.google.gson.JsonObject readErrors = new com.google.gson.JsonObject();
     if (readbacks != null) {
       for (String addr : readbacks) {
+        if (!solved) {
+          readErrors.addProperty(addr, "Not read, because the run of this trial failed");
+          continue;
+        }
         try {
           reads.addProperty(addr, getVariableValue(addr, readbackUnit));
         } catch (RuntimeException ex) {

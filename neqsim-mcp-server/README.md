@@ -692,6 +692,10 @@ The `manageSession` tool enables persistent, incremental simulation workflows:
 | `status`       | Get current session state                               |
 | `close`        | End the session                                         |
 
+When the run after `modify` or `setValues` fails, the answer is an error that says why. The change is
+taken back and the session is solved with the previous values. If these can not be solved either, the
+session keeps the change and the error says so.
+
 ---
 
 ## Streaming & Async Simulations

@@ -804,6 +804,9 @@ public class Stream extends ProcessEquipmentBaseClass
     if (!fluid.isInitialized()) {
       fluid.init(0);
     }
+    // Forget the accepted inputs until this run is finished. A flash that throws leaves the fluid half calculated, and
+    // the next run must then calculate also when the inputs are the same as in the last good run.
+    lastComposition = null;
     thermoSystem = fluid.clone();
 
     if (getFlowRate("kg/hr") < getMinimumFlow() && !fluid.getAqueousTracerState().hasPositiveMass()) {

@@ -397,6 +397,10 @@ A bad address or out-of-bounds value lands in `setpointsRejected` (the good setp
 applied), and a read-back of a non-existent variable lands in `readbackErrors` — both without
 throwing. This means a single malformed candidate degrades one trial instead of crashing the loop.
 
+When the run itself fails, `readbacks` is empty and every requested address is listed in
+`readbackErrors`, because the units then hold values from different calculations. The next trial
+calculates the refused unit again, so its result does not depend on the failed trial.
+
 > **Why one JSON object?** Through jpype, a Java `String` is returned to Python as
 > `java.lang.String`; wrapping the result as `json.loads(str(result))` is all the agent needs.
 > Returning structured run feedback as JSON avoids the common pitfall of trying to read a `void`

@@ -67,6 +67,26 @@ class AutomationLoopRunnerTest {
   }
 
   @Test
+  void testRunLoopRepeatsTheResultAfterARefusedTrial() {
+    String trials = "[{\"Compressor.outletPressure\": 90.0}, {\"Compressor.outletPressure\": -5.0},"
+        + "{\"Compressor.outletPressure\": 90.0}]";
+    String result = AutomationRunner.runLoop(compressorProcessJson(), trials, "[\"Compressor.power\"]", "bara", "kW");
+    JsonObject data = JsonParser.parseString(result).getAsJsonObject().getAsJsonObject("data");
+    assertEquals(2, data.get("feasibleCount").getAsInt(), result);
+    JsonArray trialResults = data.getAsJsonArray("trials");
+    JsonObject refused = trialResults.get(1).getAsJsonObject();
+    assertEquals(0, refused.getAsJsonObject("readbacks").size(), "a failed trial has no results");
+    double first = powerOf(trialResults.get(0).getAsJsonObject());
+    assertTrue(first > 0.0);
+    assertEquals(first, powerOf(trialResults.get(2).getAsJsonObject()), first * 1.0e-9);
+  }
+
+  /** Reads the compressor power of a trial. */
+  private static double powerOf(JsonObject trial) {
+    return trial.getAsJsonObject("readbacks").get("Compressor.power").getAsDouble();
+  }
+
+  @Test
   void testRunLoopNullProcessIsError() {
     String result = AutomationRunner.runLoop(null, "[]", "[]", null, null);
     JsonObject root = JsonParser.parseString(result).getAsJsonObject();

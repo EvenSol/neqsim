@@ -14,6 +14,8 @@ not a scientific, optimization, control, or plant-operating claim.
   feasibility flag, rejected setpoints, and requested readback evidence.
 - A rejected address degrades its own trial instead of hiding the remaining
   sweep.
+- A trial whose run fails has no readbacks. Each requested address is listed in
+  `readbackErrors` instead, and the next trial does not reuse the failed result.
 - Blank process/trial inputs and malformed JSON fail closed through the standard
   MCP error envelope.
 - Normal profile/access enforcement, response standardization, and packaged

@@ -218,12 +218,70 @@ public class TBPfractionModel implements java.io.Serializable {
   /** Logger object for class. */
   static Logger logger = LogManager.getLogger(TBPfractionModel.class);
 
+  /** Molar mass in g/mol up to which the Riazi-Daubert (1987) boiling point is used alone. */
+  private static final double LIGHT_BOILING_POINT_LIMIT = 250.0;
+
+  /** Molar mass in g/mol from which the heavy-cut boiling point is used alone; end of the published light range. */
+  private static final double HEAVY_BOILING_POINT_LIMIT = 300.0;
+
   String name = "";
 
   /**
    * Constructor for TBPfractionModel.
    */
   public TBPfractionModel() {
+  }
+
+  /**
+   * Normal boiling point of a petroleum cut from molar mass and specific gravity, for light and heavy cuts.
+   *
+   * <p>
+   * No single published formula covers all cuts, so two are joined:
+   * </p>
+   * <ul>
+   * <li>Up to 250 g/mol: Riazi and Daubert (1987), published for 70-300 g/mol.</li>
+   * <li>From 300 g/mol: a power law that follows the heavy n-alkanes, but is 25-80 K too high for C6 to C16.</li>
+   * <li>Between 250 and 300 g/mol: a linear blend of the two. Without it the boiling point would jump by up to 33 K at
+   * 300 g/mol. A downward jump would let two molar masses share one boiling point, and the search for a molar mass from
+   * a given boiling point could then return the wrong one.</li>
+   * </ul>
+   *
+   * <p>
+   * The result is continuous, and rises with molar mass for specific gravities from 0.70 to 1.10.
+   * </p>
+   *
+   * <p>
+   * Reference: Riazi, M.R. and Daubert, T.E. (1987). "Characterization Parameters for Petroleum Fractions." Ind. Eng.
+   * Chem. Res., 26, 755-759.
+   * </p>
+   *
+   * @param molarMass molar mass in g/mol
+   * @param density specific gravity (g/cm3)
+   * @return normal boiling point in K
+   */
+  private static double calcLightAndHeavyBoilingPoint(double molarMass, double density) {
+    if (molarMass <= LIGHT_BOILING_POINT_LIMIT) {
+      return calcLightBoilingPoint(molarMass, density);
+    }
+    double heavyBoilingPoint = 97.58 * Math.pow(molarMass, 0.3323) * Math.pow(density, 0.04609);
+    if (molarMass >= HEAVY_BOILING_POINT_LIMIT) {
+      return heavyBoilingPoint;
+    }
+    double lightWeight = (HEAVY_BOILING_POINT_LIMIT - molarMass)
+        / (HEAVY_BOILING_POINT_LIMIT - LIGHT_BOILING_POINT_LIMIT);
+    return lightWeight * calcLightBoilingPoint(molarMass, density) + (1.0 - lightWeight) * heavyBoilingPoint;
+  }
+
+  /**
+   * Riazi-Daubert (1987) normal boiling point, published for molar masses from 70 to 300 g/mol.
+   *
+   * @param molarMass molar mass in g/mol
+   * @param density specific gravity (g/cm3)
+   * @return normal boiling point in K
+   */
+  private static double calcLightBoilingPoint(double molarMass, double density) {
+    return 3.76587 * Math.exp(3.7741e-3 * molarMass + 2.98404 * density - 4.25288e-3 * molarMass * density)
+        * Math.pow(molarMass, 0.40167) * Math.pow(density, -1.58262);
   }
 
   /**
@@ -572,7 +630,10 @@ public class TBPfractionModel implements java.io.Serializable {
    * <b>Boiling Point:</b>
    * </p>
    * <p>
-   * T<sub>b</sub> = 97.58 × M<sup>0.3323</sup> × SG<sup>0.04609</sup>
+   * T<sub>b</sub> = 3.76587 × exp(3.7741×10<sup>-3</sup>·M + 2.98404·SG - 4.25288×10<sup>-3</sup>·M·SG) ×
+   * M<sup>0.40167</sup> × SG<sup>-1.58262</sup> up to 250 g/mol, blended linearly into T<sub>b</sub> = 97.58 ×
+   * M<sup>0.3323</sup> × SG<sup>0.04609</sup>, which is used from 300 g/mol. A boiling point given by the user is used
+   * unchanged.
    * </p>
    *
    * <p>
@@ -581,7 +642,7 @@ public class TBPfractionModel implements java.io.Serializable {
    * <ul>
    * <li>Molecular weight: 70-300 g/mol (light to medium fractions)</li>
    * <li>Specific gravity: 0.65-0.90</li>
-   * <li>Falls back to Pedersen model for MW &gt; 300 g/mol</li>
+   * <li>Critical temperature and pressure fall back to the Pedersen model for MW &gt; 300 g/mol</li>
    * </ul>
    *
    * <p>
@@ -593,8 +654,9 @@ public class TBPfractionModel implements java.io.Serializable {
    * </p>
    *
    * <p>
-   * Reference: Riazi, M.R. and Daubert, T.E. (1980). "Simplify Property Predictions." Hydrocarbon Processing, 59(3),
-   * 115-116.
+   * References: Riazi, M.R. and Daubert, T.E. (1980). "Simplify Property Predictions." Hydrocarbon Processing, 59(3),
+   * 115-116; Riazi, M.R. and Daubert, T.E. (1987). "Characterization Parameters for Petroleum Fractions." Ind. Eng.
+   * Chem. Res., 26, 755-759 (boiling point).
    * </p>
    */
   public class RiaziDaubert extends PedersenTBPModelSRK {
@@ -643,7 +705,7 @@ public class TBPfractionModel implements java.io.Serializable {
       if (getBoilingPoint() > 0.0) {
         return getBoilingPoint();
       }
-      return 97.58 * Math.pow(molarMass, 0.3323) * Math.pow(density, 0.04609);
+      return calcLightAndHeavyBoilingPoint(molarMass, density);
     }
 
     /** {@inheritDoc} */
@@ -878,7 +940,7 @@ public class TBPfractionModel implements java.io.Serializable {
    * <ul>
    * <li>Hybrid Lee-Kesler/Cavett approach for robustness</li>
    * <li>API gravity corrections for heavy fractions (API &lt; 30°)</li>
-   * <li>Riazi-Daubert boiling point correlation</li>
+   * <li>Riazi-Daubert (1987) boiling point up to 250 g/mol, blended into a heavy-cut power law at 300 g/mol</li>
    * <li>Edmister acentric factor with bounds checking</li>
    * </ul>
    *
@@ -958,7 +1020,8 @@ public class TBPfractionModel implements java.io.Serializable {
     }
 
     /**
-     * Calculate boiling point using Riazi-Daubert correlation.
+     * Calculate the boiling point with the Riazi-Daubert (1987) correlation for light cuts and a power law for heavy
+     * cuts, or return the boiling point given by the user.
      *
      * @param molarMass molar mass in g/mol
      * @param density specific gravity (g/cm³)
@@ -969,8 +1032,7 @@ public class TBPfractionModel implements java.io.Serializable {
       if (getBoilingPoint() > 0.0) {
         return getBoilingPoint();
       }
-      // Riazi-Daubert boiling point correlation: Tb = 97.58 * M^0.3323 * SG^0.04609
-      return 97.58 * Math.pow(molarMass, 0.3323) * Math.pow(density, 0.04609);
+      return calcLightAndHeavyBoilingPoint(molarMass, density);
     }
 
     /**

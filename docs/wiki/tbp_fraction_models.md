@@ -106,7 +106,7 @@ fluid.addTBPfraction("C7", 1.0, 0.092, 0.73);
 
 **Best for:** Light to medium petroleum fractions (MW < 300 g/mol)
 
-The Riazi-Daubert model uses a simple exponential-power law form that works well for lighter fractions. For heavier fractions (MW > 300), it falls back to the Pedersen model and inherits its rejection at MW ≥ 1120 g/mol.
+The Riazi-Daubert model uses a simple exponential-power law form that works well for lighter fractions. For heavier fractions (MW > 300), the critical temperature and pressure fall back to the Pedersen model and inherit its rejection at MW ≥ 1120 g/mol.
 
 #### Correlations
 
@@ -116,8 +116,30 @@ $$T_c = \frac{5}{9} \times 554.4 \times \exp(-1.3478 \times 10^{-4} \cdot M - 0.
 **Critical Pressure (bar):**
 $$P_c = 0.068947 \times 4.5203 \times 10^{4} \times \exp(-1.8078 \times 10^{-3} \cdot M - 0.3084 \cdot SG) \times M^{-0.8063} \times SG^{1.6015}$$
 
-**Boiling Point (K):**
+**Boiling Point (K)**, up to 250 g/mol (Riazi and Daubert, 1987):
+$$T_b = 3.76587 \times \exp(3.7741 \times 10^{-3} \cdot M + 2.98404 \cdot SG - 4.25288 \times 10^{-3} \cdot M \cdot SG) \times M^{0.40167} \times SG^{-1.58262}$$
+
+**Boiling Point (K)**, from 300 g/mol:
 $$T_b = 97.58 \times M^{0.3323} \times SG^{0.04609}$$
+
+Between 250 and 300 g/mol the two are blended linearly, so that the boiling point has no step and rises
+with molar mass for specific gravities from 0.70 to 1.10. A boiling point given by the user, for example with
+`addTBPfraction4`, is used unchanged.
+
+NeqSim 3.32.0 and earlier use the second formula for all cuts. It gives boiling points 25 to 80 K too high for
+C6 to C16, and then a wrong acentric factor. Fluids with `RiaziDaubert` or `Cavett` and cuts below 300 g/mol
+get other phase equilibrium results after the change.
+
+One cut with the molar mass and density of a known hydrocarbon, SRK. The vapour pressure is at the real
+normal boiling point, where the right answer is 1.01 bara:
+
+| Cut like | Real $T_b$ (K) | $T_b$ (K) | Real $\omega$ | $\omega$ `RiaziDaubert` / `Cavett` | Vapour pressure (bara) `RiaziDaubert` / `Cavett` |
+|----------|------|------|------|-------------|-------------|
+| n-hexane | 342 | 339 | 0.30 | 0.35 / 0.29 | 1.10 / 1.08 |
+| n-heptane | 372 | 367 | 0.35 | 0.37 / 0.33 | 1.15 / 1.14 |
+| toluene | 384 | 390 | 0.26 | 0.30 / 0.28 | 0.84 / 0.81 |
+| n-decane | 447 | 441 | 0.49 | 0.47 / 0.47 | 1.18 / 1.20 |
+| n-hexadecane | 560 | 560 | 0.72 | 0.73 / 0.73 | 1.03 / 1.09 |
 
 #### Applicability Range
 - Molecular weight: 70-300 g/mol
@@ -132,7 +154,7 @@ fluid.addTBPfraction("C7", 1.0, 0.092, 0.73);  // Light fraction - uses Riazi-Da
 fluid.addTBPfraction("C30", 0.5, 0.400, 0.90); // Heavy fraction - falls back to Pedersen
 ```
 
-**Reference:** Riazi, M.R. and Daubert, T.E. (1980). "Simplify Property Predictions." *Hydrocarbon Processing*, 59(3), 115-116.
+**References:** Riazi, M.R. and Daubert, T.E. (1980). "Simplify Property Predictions." *Hydrocarbon Processing*, 59(3), 115-116. Riazi, M.R. and Daubert, T.E. (1987). "Characterization Parameters for Petroleum Fractions." *Ind. Eng. Chem. Res.*, 26, 755-759 (boiling point).
 
 ---
 
@@ -258,6 +280,9 @@ $$\omega = \frac{3}{7} \times \frac{\log_{10}(P_c/P_{ref})}{T_c/T_b - 1} - 1$$
 
 Bounded to range [0.0, 1.5] for physical validity.
 
+**Boiling Point:** the same as for the Riazi-Daubert model (see Section 3.2). It is also the input to the critical
+temperature and pressure above.
+
 #### Usage
 
 ```java
@@ -280,7 +305,8 @@ The Standing model uses Riazi-Daubert style correlations for robust critical pro
 
 #### Correlations
 
-Same as Riazi-Daubert (see Section 3.2).
+Critical temperature and pressure are the same as for Riazi-Daubert below 300 g/mol (see Section 3.2). The boiling
+point is not: this model uses $T_b = \left(\frac{M}{5.805 \times 10^{-5}} \cdot SG^{0.9371}\right)^{1/2.3776}$.
 
 #### Usage
 

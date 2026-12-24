@@ -335,7 +335,17 @@ $$T_b = \frac{1}{1.8}\left(1928.3 - 1.695 \times 10^5 \cdot M^{-0.03522} \cdot \
 
 ### Riazi-Daubert Correlation
 
-$$T_b = \left(\frac{M}{5.805 \times 10^{-5} \cdot \rho^{0.9371}}\right)^{1/2.3776}$$
+$$T_b = \left(\frac{M}{5.805 \times 10^{-5}} \cdot \rho^{0.9371}\right)^{1/2.3776}$$
+
+Used by the `Lee-Kesler`, `Twu` and `Standing` models.
+
+### Riazi-Daubert (1987) Correlation
+
+Used by the `RiaziDaubert` and `Cavett` models up to 250 g/mol:
+
+$$T_b = 3.76587 \cdot \exp(3.7741 \times 10^{-3} M + 2.98404 \rho - 4.25288 \times 10^{-3} M \rho) \cdot M^{0.40167} \cdot \rho^{-1.58262}$$
+
+From 300 g/mol these models use $T_b = 97.58 \cdot M^{0.3323} \cdot \rho^{0.04609}$, with a linear blend in between.
 
 ### Polynomial Correlation (Light Components)
 

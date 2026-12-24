@@ -668,7 +668,10 @@ and an `eventSchedule`.
 
 Key outputs include maximum/minimum pressure envelopes, Joukowsky surge estimate,
 wave speed, acoustic round-trip time, Courant-limited timestep, and design-pressure
-validation flags.
+validation flags. Every valve event needs `duration_s`. Without `simulationTime_s` the study
+runs three wave round trips past the last valve or pump action. The quality gate is `warning`
+when the simulated time is too short, the liquid would boil, or the study has another warning;
+see the [event and boiling rules](../wiki/water_hammer_implementation.md#valve-events-and-simulated-time).
 
 ```json
 {

@@ -566,6 +566,10 @@ class AcousticPumpBoundaryTest {
     assertEquals("success", output.get("status").getAsString(), output.toString());
     assertEquals("NOT_EVALUATED",
         output.getAsJsonObject("validation").get("safetyShutdownQualification").getAsString());
+    JsonObject key = output.getAsJsonObject("keyResults");
+    assertEquals(0.4, key.get("lastActionTime_s").getAsDouble(), 0.0);
+    assertEquals("no_closure", key.get("closureRegime").getAsString());
+    assertEquals(false, output.getAsJsonObject("validation").get("simulationCoversActions").getAsBoolean());
     JsonObject series = output.getAsJsonObject("timeSeries");
     int n = series.getAsJsonArray("time_s").size();
     for (String name : new String[] {"actualPumpSpeed_rpm", "inletFlow_m3_s", "inletPressure_bara",

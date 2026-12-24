@@ -169,6 +169,43 @@ the same runner when `mode`, `analysis`, or `studyType` is set to `waterHammer`,
 }
 ```
 
+#### Valve events and simulated time
+
+Each entry in `eventSchedule` is a straight ramp from `startOpening` to `endOpening`:
+
+| Name | Unit | When it is left out |
+|------|------|---------------------|
+| `startTime_s` | s, zero or more | 0 |
+| `duration_s` | s, zero or more | The study is refused. Give 0 for a sudden movement. |
+| `startOpening` | fraction 0 to 1 | The opening the valve has when the event starts |
+| `endOpening` | fraction 0 to 1 | 0, or 1 when `type` contains `OPEN` |
+
+Events work in time order, whatever order they are listed in. A name that is not used gives a
+warning, and so does a `startOpening` that makes the valve jump.
+
+Leave out `simulationTime_s` unless you need a certain length. The study then runs to the end of
+the last valve or pump action plus three wave round trips. If you give a time that ends before
+the last action, or less than one round trip after it, the highest pressure may not have been
+reached yet. The reply then has a warning, and `validation.simulationCoversActions` is false.
+
+`keyResults.closureRegime` is `fast_closure` when the shortest closing event is not longer than
+`waveRoundTripTime_s`, otherwise `slow_closure`. It is `no_closure` when nothing closes. For a
+`valveBoundary` travel table the time of a full stroke at the highest closing speed is used.
+
+#### Boiling check
+
+The study compares the lowest pressure with the bubble point of the liquid at the inlet
+temperature. Pure water uses the reference vapor pressure described under
+[pure water pressure screen](#pure-water-pressure-screen). `validation.boilingCheck` is:
+
+- `PASS`: the calculated pressure stays above `boilingPressure_bara`.
+- `FAIL`: the liquid would boil. `firstBoilingTime_s` and `firstBoilingPosition_m` tell where it
+  starts, and a warning is added. The column separation that follows is not calculated, so do not
+  use the pressures after that time.
+- `NOT_EVALUATED`: no bubble point was found below the inlet pressure, for example for a gas.
+
+The MCP tool sets the quality gate to `warning` when a finished study has warnings.
+
 For documentation-led studies, `stidRoute.segments` can replace the single `pipe`
 object. The facade aggregates a serial route into an equivalent line and adds
 minor-loss equivalent length when fittings or valves are supplied with K values.

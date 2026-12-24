@@ -1381,7 +1381,8 @@ public final class SchemaCatalog {
     properties.put("temperature_C", numberProp("Inlet temperature in Celsius"));
     properties.put("pressure_bara", numberProp("Inlet pressure in bara"));
     properties.put("designPressure_bara", numberProp("Pipe design pressure or MAOP in bara"));
-    properties.put("simulationTime_s", numberProp("Simulation duration in seconds"));
+    properties.put("simulationTime_s", numberProp("Simulated time in seconds; default is the end of the last valve or "
+        + "pump action plus three wave round trips"));
     properties.put("timeStep_s", numberProp("Requested transient time step in seconds"));
     properties.put("closureTime_s", numberProp("Default valve closure duration in seconds"));
 
@@ -1443,7 +1444,8 @@ public final class SchemaCatalog {
 
     Map<String, Object> events = new LinkedHashMap<String, Object>();
     events.put("type", "array");
-    events.put("description", "Valve event schedule with type, startTime_s, duration_s, startOpening, endOpening");
+    events.put("description", "Valve event schedule with type, startTime_s, duration_s (required, 0 for a sudden "
+        + "movement), startOpening and endOpening (fractions 0 to 1)");
     events.put("items", objectProp("Valve closure or opening event"));
     properties.put("eventSchedule", events);
 

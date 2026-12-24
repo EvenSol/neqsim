@@ -71,7 +71,8 @@ and ESD handoff; this boundary adds no independent scheduler or solver.
    For direct `WaterHammerPipe` runs, check the [pure water pressure screen](../../../docs/wiki/water_hammer_implementation.md#pure-water-pressure-screen).
    If `getWaterVaporPressurePa()` is finite, report the first accepted crossing time
    and distance when `hasWaterVaporPressureCrossing()` is true. Other fluids need
-   a separate phase-limit check. A positive wave-speed override takes precedence.
+   a separate phase-limit check there; `WaterHammerStudy` does it for all liquids and
+   reports `validation.boilingCheck`. A positive wave-speed override takes precedence.
 6. Recommend detailed surge analysis when peak pressure approaches design
    pressure, the route has varying diameters/branches, vapor cavities are likely,
    or support loads/stress checks are required.
@@ -118,6 +119,12 @@ and ESD handoff; this boundary adds no independent scheduler or solver.
 }
 ```
 
+Every event needs `duration_s` (0 for a sudden movement); openings are fractions from
+0 to 1. Prefer to leave out `simulationTime_s`: the default runs three wave round trips
+past the last valve or pump action. With an own value, check that
+`validation.simulationCoversActions` is true. If it is false, the reported peak pressure
+and `designPressureExceeded` are not conclusive.
+
 For route extraction, use `stidRoute.segments` with segment lengths, diameters,
 wall thickness, roughness, elevation change, and `minorLosses` K values. The
 study facade aggregates a serial route into an equivalent single line for fast
@@ -134,7 +141,14 @@ screening and warns when diameters vary.
   a fast-closure case.
 - `maxStableTimeStep_s`: Courant time-step limit used to control numerical
   stability.
+- `closureRegime`: `fast_closure`, `slow_closure`, `no_closure`, or `not_evaluated` for a
+  check valve that moves by itself. It follows the valve events or the travel table.
 - `designPressureExceeded`: true when the supplied design pressure is exceeded.
+- `boilingCheck`: `FAIL` means that the liquid would boil and the column would separate,
+  which is not calculated. Report `firstBoilingTime_s` and `firstBoilingPosition_m`, and
+  do not use the pressures after that time.
+- `warnings`: read them before the numbers. The MCP quality gate is `warning` when a
+  finished study has any.
 
 ## Standards And Review Triggers
 

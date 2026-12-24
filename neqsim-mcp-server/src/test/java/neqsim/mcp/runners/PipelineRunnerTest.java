@@ -49,6 +49,20 @@ class PipelineRunnerTest {
         keyResults.get("maxPressure_bara").getAsDouble() >= keyResults.get("initialOutletPressure_bara").getAsDouble());
   }
 
+  /** A study that stops before the valve has closed must not pass the quality gate. */
+  @Test
+  void testWaterHammerWarningsLowerQualityGate() {
+    JsonObject input = JsonParser.parseString(ExampleCatalog.waterHammerValveClosure()).getAsJsonObject();
+    JsonObject complete = JsonParser.parseString(WaterHammerRunner.run(input.toString())).getAsJsonObject();
+    assertEquals(0, complete.getAsJsonArray("warnings").size(), complete.toString());
+    assertFalse(complete.has("qualityGate"));
+
+    input.addProperty("simulationTime_s", 0.2);
+    JsonObject tooShort = JsonParser.parseString(WaterHammerRunner.run(input.toString())).getAsJsonObject();
+    assertEquals("success", tooShort.get("status").getAsString());
+    assertEquals("warning", tooShort.getAsJsonObject("qualityGate").get("verdict").getAsString());
+  }
+
   @Test
   void testPipelineRunnerDispatchesWaterHammerMode() {
     JsonObject input = JsonParser.parseString(ExampleCatalog.waterHammerValveClosure()).getAsJsonObject();

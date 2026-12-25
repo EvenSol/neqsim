@@ -179,7 +179,9 @@ import neqsim.thermodynamicoperations.ThermodynamicOperations;
  * <ul>
  * <li><b>Wall heat transfer</b> - Heat exchange with surroundings using NTU-effectiveness method</li>
  * <li><b>Joule-Thomson effect</b> - Temperature change due to gas expansion (cooling): ΔT_JT = -μ_JT × ΔP</li>
- * <li><b>Friction heating</b> - Viscous dissipation adding energy to the fluid: Q_friction = ΔP_friction × V̇</li>
+ * <li><b>Friction heating</b> - Always included. Friction turns pressure into heat inside the fluid, so the enthalpy
+ * does not change, and the pressure-enthalpy flash at the lower pressure gives the warmer fluid. The size of this heat
+ * is available from {@link #getFrictionHeat(String)}</li>
  * </ul>
  *
  * <h3>Joule-Thomson Coefficient</h3>
@@ -730,10 +732,11 @@ public class PipeBeggsAndBrills extends Pipeline implements neqsim.process.desig
   // Retained for serialized configurations and bean accessors.
   private boolean includeJouleThomsonEffect = false;
 
-  // Friction heating parameters for viscous dissipation
-  // When enabled, friction pressure losses are converted to thermal energy in the
-  // fluid
+  // Retained for serialized configurations and bean accessors. The enthalpy balance always holds the friction heat.
   private boolean includeFrictionHeating = false;
+
+  /** Heat made by wall friction in the last completed steady-state run, in W. NaN when there is no such run. */
+  private double frictionHeat = Double.NaN;
 
   /**
    * Direct electrical heating (DEH) power delivered to the fluid per metre of pipe, in W/m. Zero means no DEH.
@@ -1984,6 +1987,7 @@ public class PipeBeggsAndBrills extends Pipeline implements neqsim.process.desig
     isActive(false);
     pressureDrop = 0.0;
     totalPressureDrop = 0.0;
+    frictionHeat = 0.0;
     system = inStream.getThermoSystem().clone();
     outStream.setThermoSystem(system);
     outStream.setCalculationIdentifier(id);
@@ -2000,6 +2004,8 @@ public class PipeBeggsAndBrills extends Pipeline implements neqsim.process.desig
   private void runWithSpecifiedFlowRate(UUID id) {
     iteration = 0;
     transientInitialized = false;
+    // Stays NaN if this run fails, so that a heat from an earlier run is not read as the result of this one.
+    frictionHeat = Double.NaN;
 
     pressureProfile = new ArrayList<>();
     temperatureProfile = new ArrayList<>();
@@ -2045,6 +2051,9 @@ public class PipeBeggsAndBrills extends Pipeline implements neqsim.process.desig
     pressureProfile.add(system.getPressure()); // pressure at segment 0
     temperatureProfile.add(system.getTemperature()); // temperature at segment 0
     pressureDropProfile.add(0.0); // DP at segment 0
+    double massFlowRate = system.getFlowRate("kg/sec");
+    double specificVolumeIn = 1.0 / system.getDensity("kg/m3");
+    double accumulatedFrictionHeat = 0.0;
     for (int i = 1; i <= numberOfIncrements; i++) {
       lengthProfile.add(cumulativeLength);
       elevationProfile.add(cumulativeElevation);
@@ -2055,6 +2064,7 @@ public class PipeBeggsAndBrills extends Pipeline implements neqsim.process.desig
 
       inletPressure = system.getPressure();
       pressureDrop = calcPressureDrop();
+      double frictionPressureDropPa = frictionPressureLoss * 1.0e5;
       pressureDropProfile.add(pressureDrop);
       pressureOut = inletPressure - pressureDrop;
       pressureProfile.add(pressureOut);
@@ -2115,7 +2125,14 @@ public class PipeBeggsAndBrills extends Pipeline implements neqsim.process.desig
         testOps.TPflash();
       }
       system.initProperties();
+
+      // Friction heat = friction pressure drop x volume flow. The gas expands along the increment, so the mean of the
+      // volumes at its two ends is used. This only reports the heat: it is not added to the enthalpy balance.
+      double specificVolumeOut = 1.0 / system.getDensity("kg/m3");
+      accumulatedFrictionHeat += frictionPressureDropPa * massFlowRate * 0.5 * (specificVolumeIn + specificVolumeOut);
+      specificVolumeIn = specificVolumeOut;
     }
+    frictionHeat = accumulatedFrictionHeat;
     totalPressureDrop = pipeInletPressure - system.getPressure();
     calcPressureDrop(); // to initialize final parameters
     lengthProfile.add(cumulativeLength);
@@ -2151,6 +2168,7 @@ public class PipeBeggsAndBrills extends Pipeline implements neqsim.process.desig
     SystemInterface systemBaseline = system;
     double pressureBaseline = pressureOut;
     double dropBaseline = totalPressureDrop;
+    double frictionHeatBaseline = frictionHeat;
     SystemInterface inletBaseline = inStream == null ? null : inStream.getThermoSystem();
     SystemInterface outletBaseline = outStream == null ? null : outStream.getThermoSystem();
     UUID inletId = inStream == null ? null : inStream.getCalculationIdentifier();
@@ -2265,6 +2283,7 @@ public class PipeBeggsAndBrills extends Pipeline implements neqsim.process.desig
       system = systemBaseline;
       pressureOut = pressureBaseline;
       totalPressureDrop = dropBaseline;
+      frictionHeat = frictionHeatBaseline;
       isSolved = false;
       setCalculationIdentifier(null);
       throw new IllegalStateException("Flow solve failed: " + reason + " for " + getName(), failure);
@@ -2714,8 +2733,14 @@ public class PipeBeggsAndBrills extends Pipeline implements neqsim.process.desig
    * <ul>
    * <li>Gravitational potential energy, with static enthalpy decreasing as elevation increases</li>
    * <li>Wall heat transfer (LMTD method) - when not adiabatic</li>
-   * <li>Friction heating - viscous dissipation</li>
+   * <li>Direct electrical heating - when set</li>
    * </ul>
+   *
+   * <p>
+   * Friction is not in this list because it does not change the enthalpy. It turns flow energy (pressure times volume)
+   * into internal energy (heat) inside the same fluid, and enthalpy is the sum of the two. A flash at the lower outlet
+   * pressure and the same enthalpy therefore already gives the temperature with friction heat included.
+   * </p>
    *
    * <p>
    * The final PHflash operation determines the equilibrium state at the new enthalpy and pressure, which inherently
@@ -2750,17 +2775,8 @@ public class PipeBeggsAndBrills extends Pipeline implements neqsim.process.desig
     // A temperature change at constant enthalpy is not a heat source. Adding m Cp mu_JT dP
     // here would count expansion twice, even when the wall also exchanges heat.
 
-    // 2. Friction heating: viscous dissipation adds energy to the fluid
-    // Q_friction = dP_friction * volumetric_flow_rate
-    // Note: Use only friction pressure drop, not total (which includes hydrostatic)
-    // Hydrostatic pressure change is reversible work, not dissipation
-    if (includeFrictionHeating) {
-      // frictionPressureLoss is already in bar (after convertSystemUnitToMetric)
-      double frictionPressureDropPa = Math.abs(frictionPressureLoss) * 1e5; // bar to Pa
-      double volumetricFlowRate = massFlowRate / system.getDensity("kg/m3");
-      double frictionHeat = frictionPressureDropPa * volumetricFlowRate;
-      enthalpy = enthalpy + frictionHeat;
-    }
+    // Friction heat is not added either. It stays inside the fluid and leaves the enthalpy unchanged, so the PH flash
+    // at the lower pressure already contains it. Adding dP_friction x volume flow here would count it twice.
 
     // PHflash finds equilibrium at new enthalpy - this inherently handles
     // heat of vaporization/condensation for two-phase flow
@@ -2792,20 +2808,15 @@ public class PipeBeggsAndBrills extends Pipeline implements neqsim.process.desig
   }
 
   /**
-   * Sets whether to include friction heating in energy calculations.
+   * Stores the legacy friction heating flag for configuration round trips. It has no effect on the result.
    *
    * <p>
-   * Friction heating accounts for viscous dissipation, where mechanical energy lost to friction is converted to thermal
-   * energy in the fluid. The heat added is calculated as: Q_friction = ΔP_friction × Q_volumetric
+   * The heat from friction is always included. The pipe is solved from its enthalpy, and friction only turns pressure
+   * into heat inside the fluid without changing the enthalpy. Use {@link #getFrictionHeat(String)} to see how large the
+   * heat is.
    * </p>
    *
-   * <p>
-   * For typical pipeline conditions, friction heating is a small effect (typically 0.01-0.1 K per bar of friction
-   * pressure drop) compared to wall heat transfer or Joule-Thomson cooling. However, for high-velocity or long
-   * pipelines, it may become significant.
-   * </p>
-   *
-   * @param include true to include friction heating, false otherwise
+   * @param include legacy preference, with no additional heat term
    */
   public void setIncludeFrictionHeating(boolean include) {
     this.includeFrictionHeating = include;
@@ -2981,18 +2992,41 @@ public class PipeBeggsAndBrills extends Pipeline implements neqsim.process.desig
   }
 
   /**
-   * Gets whether friction heating is included in energy calculations.
+   * Returns the stored legacy preference. Friction heat is included for either value.
    *
-   * <p>
-   * When enabled, the energy equation accounts for viscous dissipation, where friction pressure losses are converted to
-   * thermal energy in the fluid.
-   * </p>
-   *
-   * @return true if friction heating is included in the energy balance
+   * @return the last configured flag
    * @see #setIncludeFrictionHeating(boolean)
    */
   public boolean isIncludeFrictionHeating() {
     return includeFrictionHeating;
+  }
+
+  /**
+   * Gets the heat that wall friction made in the fluid in the last completed steady-state run.
+   *
+   * <p>
+   * The heat is the friction pressure drop times the volume flow, summed over the increments. It is information only
+   * and is already part of the calculated temperatures. Do not add it to a heat balance of the pipe: it comes from the
+   * pressure of the fluid, not from outside. For gas and liquid together the volume flow is that of the mixture without
+   * slip between the phases. A transient step does not update the value.
+   * </p>
+   *
+   * @param unit power unit, "W", "kW" or "MW"
+   * @return friction heat in the given unit, 0 when the pipe was bypassed at low flow, or NaN when no steady-state run
+   * has completed
+   * @throws IllegalArgumentException if the unit is not one of the supported units
+   */
+  public double getFrictionHeat(String unit) {
+    if ("W".equals(unit)) {
+      return frictionHeat;
+    }
+    if ("kW".equals(unit)) {
+      return frictionHeat / 1.0e3;
+    }
+    if ("MW".equals(unit)) {
+      return frictionHeat / 1.0e6;
+    }
+    throw new IllegalArgumentException("Unsupported power unit for friction heat: " + unit + ". Use W, kW or MW.");
   }
 
   /**

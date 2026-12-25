@@ -1,5 +1,6 @@
 package neqsim.process.equipment.pipeline.twophasepipe;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.apache.logging.log4j.LogManager;
@@ -894,11 +895,10 @@ public class TransientPipeVsBeggsAndBrillsComparisonTest {
   }
 
   /**
-   * Test enhanced Beggs & Brill with friction heating effect.
+   * Test that the friction heating option does not change the outlet temperature.
    *
    * <p>
-   * For high velocity flows, friction heating can add energy to the fluid, partially offsetting heat loss to
-   * surroundings. This test compares results with and without friction heating.
+   * The enthalpy balance of the pipe always holds the friction heat, so the option must not add it a second time.
    * </p>
    */
   @Test
@@ -946,7 +946,7 @@ public class TransientPipeVsBeggsAndBrillsComparisonTest {
     pipeEnhanced.setNumberOfIncrements(nSections);
     pipeEnhanced.setConstantSurfaceTemperature(ambientTemp, "K");
     pipeEnhanced.setHeatTransferCoefficient(heatTransferCoeff);
-    // Enable friction heating
+    // Legacy option without effect on the result
     pipeEnhanced.setIncludeFrictionHeating(true);
 
     ProcessSystem processEnhanced = new ProcessSystem();
@@ -973,21 +973,22 @@ public class TransientPipeVsBeggsAndBrillsComparisonTest {
         + String.format("%.1f", outletTempEnhanced - 273.15) + " °C)");
     logger.info("\nAnalysis:");
     logger.info("  Temperature difference: " + String.format("%.2f", outletTempEnhanced - outletTempOriginal) + " K");
-    logger.info("  (Positive = friction heating effect)");
+    logger.info("  (Must be zero: friction heat is always included)");
 
     // Both should produce valid temperatures
     assertTrue(outletTempOriginal > 250 && outletTempOriginal < 350,
         "Original outlet temp should be in reasonable range");
     assertTrue(outletTempEnhanced > 250 && outletTempEnhanced < 350,
         "Enhanced outlet temp should be in reasonable range");
+    assertEquals(outletTempOriginal, outletTempEnhanced, 1.0e-9, "Friction heat must not be counted twice");
   }
 
   /**
    * Test full enhanced energy equation with all effects combined.
    *
    * <p>
-   * Combines wall heat transfer, Joule-Thomson cooling, and friction heating to evaluate the complete enhanced energy
-   * balance.
+   * Joule-Thomson cooling and friction heat are both part of the enthalpy balance, so the two legacy options must not
+   * change the result.
    * </p>
    */
   @Test
@@ -1034,7 +1035,7 @@ public class TransientPipeVsBeggsAndBrillsComparisonTest {
     pipeEnhanced.setNumberOfIncrements(nSections);
     pipeEnhanced.setConstantSurfaceTemperature(ambientTemp, "K");
     pipeEnhanced.setHeatTransferCoefficient(heatTransferCoeff);
-    // Enable all energy equation enhancements (JT coefficient auto-calculated from thermodynamics)
+    // Legacy options without effect on the result
     pipeEnhanced.setIncludeJouleThomsonEffect(true);
     pipeEnhanced.setIncludeFrictionHeating(true);
 
@@ -1070,13 +1071,14 @@ public class TransientPipeVsBeggsAndBrillsComparisonTest {
     logger.info("  Expected JT cooling: ~" + String.format("%.1f", jtContribution) + " K");
     logger
         .info("  Net effect on temperature: " + String.format("%.2f", outletTempEnhanced - outletTempOriginal) + " K");
-    logger.info("  (Negative = additional cooling, Positive = less cooling)");
+    logger.info("  (Must be zero: both effects are always included)");
 
     // Verify results are physically reasonable
     assertTrue(outletTempOriginal > ambientTemp - 5 && outletTempOriginal < temperature,
         "Original outlet temp should be between ambient and inlet");
     assertTrue(outletTempEnhanced > ambientTemp - 10 && outletTempEnhanced < temperature,
         "Enhanced outlet temp should be between ambient and inlet");
+    assertEquals(outletTempOriginal, outletTempEnhanced, 1.0e-9, "Friction heat must not be counted twice");
   }
 
   /**

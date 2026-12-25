@@ -366,11 +366,11 @@ Horizontal gas expansion can also produce valid PH cooling outside that estimate
 zero elevation does not imply constant temperature. `PipelineTest` checks specific
 enthalpy and mass conservation together with expansion cooling and outlet pressure.
 
-PH flashing already includes the thermodynamic temperature response to pressure.
-The legacy optional JT and friction-heating additions below remain separate options;
-the gravity-balance regression uses their default disabled settings.
+PH flashing already includes the thermodynamic temperature response to pressure,
+both the Joule-Thomson effect and the friction heat. The legacy options for these two
+effects are stored but add nothing.
 
-The energy balance can also include three optional components:
+Three effects set the temperature along the pipe:
 
 ### 1. Wall Heat Transfer
 
@@ -406,21 +406,39 @@ where μ_JT is the Joule-Thomson coefficient
 
 ### 3. Friction Heating
 
-Viscous dissipation adds energy to the fluid:
-```
-Q_friction = ΔP_friction × V̇
+Friction heat is always included. There is nothing to turn on.
 
-where V̇ is the volumetric flow rate
-```
+Friction turns pressure into heat inside the fluid. The enthalpy of the fluid does not change, because enthalpy
+holds both the internal energy (heat) and the flow energy (pressure times volume). The flash at the lower pressure
+and the same enthalpy therefore gives the temperature with friction heat included. Liquids get warmer, while most
+gases still get colder because the expansion takes more heat than the friction gives.
 
-**Note:** Only the friction component of pressure drop is used (not hydrostatic), as hydrostatic pressure change is reversible work.
-
-### Enabling Energy Components
+To see the size of the heat, read it after a steady-state run:
 
 ```java
-// Enable friction heating
-pipe.setIncludeFrictionHeating(true);
+pipe.run();
+double frictionHeat = pipe.getFrictionHeat("kW"); // also "W" and "MW"
 ```
+
+```
+Q_friction = Σ ΔP_friction × V̇
+
+where V̇ is the volumetric flow rate in each increment
+```
+
+Only the friction part of the pressure drop is used, not the hydrostatic part. The number is information only. Do not
+add it to a heat balance of the pipe, because the heat comes from the pressure of the fluid and not from outside.
+
+Adiabatic, horizontal pipes with a roughness of 0.046 mm, 40 increments and SRK:
+
+| Case | Outlet pressure [bara] | Outlet temperature [°C] | Friction heat [kW] |
+|------|------------------------|-------------------------|--------------------|
+| Methane, 400 t/h, 100 km, 0.5 m, from 150 bara and 50 °C | 106.5 | 39.6 | 5583 |
+| Water, 250 t/h, 20 km, 0.3 m, from 60 bara and 20 °C | 55.0 | 20.1 | 34.6 |
+| Octane and decane (1:1 mole), 400 t/h, 60 km, 0.3 m, from 120 bara and 40 °C | 71.2 | 42.9 | 740 |
+
+`setIncludeFrictionHeating(boolean)` is kept so that old models still run. It has no effect on the result. In NeqSim
+3.32.0 and older, leave it off, because `true` counts the friction heat twice there.
 
 ---
 
@@ -699,7 +717,7 @@ System.out.println("Average liquid holdup: " + pipe.getLiquidHoldup());
 | `setHeatTransferCoefficient(double U)` | Set overall U-value [W/(m²·K)] |
 | `setConstantSurfaceTemperature(double T, String unit)` | Set ambient/wall temperature |
 | `setIncludeJouleThomsonEffect(boolean)` | Legacy preference only. The PH flash already includes expansion. |
-| `setIncludeFrictionHeating(boolean)` | Enable/disable friction heating |
+| `setIncludeFrictionHeating(boolean)` | Legacy preference only. Friction heat is always included. |
 | `run()` | Execute steady-state simulation |
 | `runTransient(double dt)` | Execute one transient time step |
 
@@ -708,6 +726,7 @@ System.out.println("Average liquid holdup: " + pipe.getLiquidHoldup());
 | Method | Returns |
 |--------|---------|
 | `getPressureDrop()` | Total pressure drop [bar] |
+| `getFrictionHeat(String unit)` | Heat made by wall friction in the last steady-state run, "W", "kW" or "MW" |
 | `getFlowRegime()` | Current flow regime |
 | `getLiquidHoldup()` | Average liquid holdup [-] |
 | `getOutletStream()` | Outlet stream with results |

@@ -1203,6 +1203,8 @@ v2.setVersion("2.0");
 ProcessModelState.ModelDiff diff = ProcessModelState.compare(v1, v2);
 assert diff.hasChanges();
 // diff.getModifiedParameters(), diff.getAddedEquipment(), diff.getRemovedEquipment()
+// diff.getChanges(): unit, property, old value, new value, unit of measurement
+// One process: ProcessSystemState.compare(oldState, newState)
 
 // Compressed bytes for network/API transfer (no disk I/O)
 byte[] bytes = modelState.toCompressedBytes();

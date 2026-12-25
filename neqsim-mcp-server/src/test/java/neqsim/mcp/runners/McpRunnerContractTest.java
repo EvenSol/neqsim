@@ -108,6 +108,127 @@ class McpRunnerContractTest {
   }
 
   /**
+   * Saves the invented compression case used by the comparison tests.
+   *
+   * @param from text in the process definition to replace
+   * @param to replacement text
+   * @return saved state as JSON text
+   */
+  private static String savedCompressionCase(String from, String to) {
+    String process = "{'fluid':{'model':'SRK','temperature':300.0,'pressure':5.0,'mixingRule':'classic',"
+        + "'components':{'methane':0.85,'ethane':0.10,'propane':0.05}},'process':["
+        + "{'type':'Stream','name':'feed','properties':{'flowRate':[100000.0,'kg/hr']}},"
+        + "{'type':'Compressor','name':'K1','inlet':'feed',"
+        + "'properties':{'outletPressure':20.0,'isentropicEfficiency':0.75}},"
+        + "{'type':'Cooler','name':'E1','inlet':'K1.outlet','properties':{'outletTemperature':300.0}}]}";
+    assertTrue(process.contains(from), "the case must hold the text to replace");
+    JsonObject saved = JsonParser
+        .parseString(AutomationRunner.saveState(process.replace(from, to).replace('\'', '"'), "case", "1"))
+        .getAsJsonObject();
+    assertEquals("success", saved.get("status").getAsString(), saved.toString());
+    return saved.getAsJsonObject("state").toString();
+  }
+
+  /**
+   * Compares two saved states and checks that the call succeeded.
+   *
+   * @param oldState baseline state as JSON text
+   * @param newState updated state as JSON text
+   * @return reply of the tool
+   */
+  private static JsonObject compared(String oldState, String newState) {
+    JsonObject reply = JsonParser.parseString(AutomationRunner.compareStates(oldState, newState)).getAsJsonObject();
+    assertEquals("success", reply.get("status").getAsString(), reply.toString());
+    return reply;
+  }
+
+  /**
+   * Finds the record of one changed value.
+   *
+   * @param reply reply of the comparison
+   * @param unit unit name
+   * @param property property name
+   * @return change record
+   */
+  private static JsonObject change(JsonObject reply, String unit, String property) {
+    for (JsonElement element : reply.getAsJsonObject("diff").getAsJsonArray("changes")) {
+      JsonObject record = element.getAsJsonObject();
+      if (unit.equals(record.get("unit").getAsString()) && property.equals(record.get("property").getAsString())) {
+        return record;
+      }
+    }
+    throw new AssertionError("No change of " + unit + "." + property + " in " + reply.get("diff"));
+  }
+
+  /**
+   * A changed input must be reported with its old value, new value and unit, whatever the input is.
+   */
+  @Test
+  void testSimulationStateComparisonReportsChangedValues() {
+    String base = savedCompressionCase("'K1'", "'K1'");
+    assertFalse(compared(base, savedCompressionCase("'K1'", "'K1'")).get("hasChanges").getAsBoolean());
+
+    Object[][] cases = {{"'outletPressure':20.0", "'outletPressure':25.0", "K1", "outletPressure", 20.0, 25.0, "bara"},
+        {"'isentropicEfficiency':0.75", "'isentropicEfficiency':0.8", "K1", "isentropicEfficiency", 0.75, 0.8, ""},
+        {"[100000.0", "[200000.0", "feed", "flowRate", 1.0e5, 2.0e5, "kg/hr"},
+        {"'pressure':5.0", "'pressure':8.0", "feed", "pressure", 5.0, 8.0, "bara"},
+        {"'temperature':300.0", "'temperature':330.0", "feed", "temperature", 300.0, 330.0, "K"},
+        {"'methane':0.85,'ethane':0.10,'propane':0.05", "'methane':0.70,'ethane':0.10,'propane':0.20", "feed",
+            "composition.propane", 0.05, 0.20, "mole fraction"},
+        {"'outletTemperature':300.0", "'outletTemperature':280.0", "E1", "outletTemperature", 300.0, 280.0, "K"}};
+    for (Object[] expected : cases) {
+      JsonObject reply = compared(base, savedCompressionCase((String) expected[0], (String) expected[1]));
+      assertTrue(reply.get("hasChanges").getAsBoolean());
+      JsonObject record = change(reply, (String) expected[2], (String) expected[3]);
+      double oldValue = (Double) expected[4];
+      double newValue = (Double) expected[5];
+      assertEquals(oldValue, record.get("oldValue").getAsDouble(), 1.0e-6 * oldValue);
+      assertEquals(newValue, record.get("newValue").getAsDouble(), 1.0e-6 * newValue);
+      assertEquals(expected[6], record.get("measurementUnit").getAsString());
+      assertTrue(reply.getAsJsonObject("diff").getAsJsonObject("modifiedParameters")
+          .has(expected[2] + "." + expected[3]));
+    }
+  }
+
+  /**
+   * Added, removed and renamed units must be reported by name.
+   */
+  @Test
+  void testSimulationStateComparisonReportsUnits() {
+    String base = savedCompressionCase("'K1'", "'K1'");
+    JsonObject renamed = compared(base, savedCompressionCase("K1", "K2")).getAsJsonObject("diff");
+    assertEquals("[\"K1\"]", renamed.get("removedEquipment").toString());
+    assertEquals("[\"K2\"]", renamed.get("addedEquipment").toString());
+
+    String withSeparator = savedCompressionCase("'outletTemperature':300.0}}",
+        "'outletTemperature':300.0}},{'type':'Separator','name':'V1','inlet':'E1.outlet'}");
+    JsonObject added = compared(base, withSeparator).getAsJsonObject("diff");
+    assertEquals("[\"V1\"]", added.get("addedEquipment").toString());
+    assertEquals("[]", added.get("removedEquipment").toString());
+    assertEquals("[]", added.get("changes").toString());
+  }
+
+  /**
+   * Text that is not a saved state, or states of different kinds, must give an error and never "no changes".
+   */
+  @Test
+  void testSimulationStateComparisonRefusesOtherInput() {
+    String state = savedCompressionCase("'K1'", "'K1'");
+    String model = new ProcessModelState().toJson();
+    String[][] pairs = {{"{}", "{}"}, {state, "{}"}, {"[]", state}, {state, "{\"state\":" + state + "}"},
+        {state, model}, {model, state}, {"{\"equipmentStates\":null}", state}};
+    for (String[] pair : pairs) {
+      JsonObject reply = JsonParser.parseString(AutomationRunner.compareStates(pair[0], pair[1])).getAsJsonObject();
+      assertEquals("error", reply.get("status").getAsString());
+      assertEquals("INPUT_ERROR", reply.get("code").getAsString());
+      assertEquals("failed", reply.getAsJsonObject("qualityGate").get("verdict").getAsString());
+      assertFalse(reply.has("hasChanges"));
+    }
+    JsonObject notJson = JsonParser.parseString(AutomationRunner.compareStates(state, "not json {")).getAsJsonObject();
+    assertEquals("error", notJson.get("status").getAsString());
+  }
+
+  /**
    * Requires both state-snapshot tools to fail closed on missing primary inputs.
    */
   @Test

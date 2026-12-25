@@ -268,4 +268,6 @@ ProcessModelState v1 = ProcessModelState.fromJson(handoff1.state_json);
 ProcessModelState v2 = ProcessModelState.fromJson(handoff2.state_json);
 ProcessModelState.ModelDiff diff = ProcessModelState.compare(v1, v2);
 // diff.getModifiedParameters(), diff.getAddedEquipment(), diff.getRemovedEquipment()
+// diff.getChanges(): unit, property, old value, new value, unit of measurement
+// One process: ProcessSystemState.compare(oldState, newState)
 ```

@@ -401,6 +401,27 @@ public class ProcessSystemState implements Serializable {
   }
 
   /**
+   * Compares two states of the same process and returns a diff describing the changes.
+   *
+   * <p>
+   * Units are matched by name, so a renamed unit is one removed and one added. For units in both states, the type, the
+   * saved numbers and texts, and the temperature, pressure, composition and model of the fluid are compared. Differences
+   * below a relative 1e-6 are taken as solver noise. Remaining recycle errors and the connections between units are not
+   * compared.
+   * </p>
+   *
+   * @param oldState the baseline state
+   * @param newState the updated state
+   * @return a ModelDiff describing differences
+   */
+  public static ProcessModelState.ModelDiff compare(ProcessSystemState oldState, ProcessSystemState newState) {
+    ProcessModelState.ModelDiff diff = new ProcessModelState.ModelDiff();
+    ProcessStateComparator.compare(null, oldState, newState, diff);
+    diff.addVersionChange(oldState.version, newState.version);
+    return diff;
+  }
+
+  /**
    * Exports this state to a JSON string.
    *
    * @return JSON representation of this state
@@ -933,7 +954,7 @@ public class ProcessSystemState implements Serializable {
     private static final long serialVersionUID = 1000L;
 
     private double temperature; // K
-    private double pressure; // Pa
+    private double pressure; // bara
     private int numberOfPhases;
     private Map<String, Double> composition; // mole fractions
     private String thermoModelClass;

@@ -12,20 +12,22 @@ The focused Java regression and packaged STDIO harness exercise:
 - equivalent bounded structure when the same canonical definition is supplied inline or through a registered model handle;
 - deterministic no-change comparison for an identical emitted snapshot;
 - explicit `version: 1.0 -> 1.1` reporting when only snapshot metadata changes;
+- added, removed and renamed units by name, and changed pressure, temperature, flow, composition and efficiency with old value, new value and unit (Java regression only);
 - fail-closed blank process input and blank first or second comparison input;
+- an `INPUT_ERROR` for text that is not a saved state and for two states of different kinds (Java regression only);
 - current inventory `1.42 / 20 explicit + 42 contract-tested + 9 confirmed gaps`, with both records retaining applicability, evidence sources and limitations.
 
 The Java evidence is `McpRunnerContractTest`. The real packaged-MCP evidence is `neqsim-mcp-server/tests/protocol/test_simulation_state_snapshot_protocol.py`. The read-only `MCP protocol qualification` workflow runs both before the comprehensive protocol regression. `ProcessSystemStateTest` retains the underlying canonical lifecycle-state coverage.
 
 ## Inputs, outputs and units
 
-`saveSimulationState` accepts a canonical process definition or registered model handle plus optional snapshot name and version. It returns a versioned `ProcessSystemState` JSON view with equipment, streams, topology metadata and the standard response envelope. `compareSimulationStates` accepts two snapshot JSON strings and returns `hasChanges` plus added, removed and modified fields exposed by the current comparison implementation.
+`saveSimulationState` accepts a canonical process definition or registered model handle plus optional snapshot name and version. It returns a versioned `ProcessSystemState` JSON view with equipment, streams, topology metadata and the standard response envelope. `compareSimulationStates` accepts two snapshot JSON strings and returns `hasChanges` and a `diff` with `addedEquipment`, `removedEquipment`, `modifiedParameters` (address and short text) and `changes` (unit, property, old value, new value and measurement unit; a value that one state does not hold is left out). Both must be `ProcessSystemState` or both `ProcessModelState`. Units are matched by name, and differences below a relative 1e-6 are not reported.
 
 The lifecycle layer introduces no engineering unit conversion. Units, bases and numerical values inside equipment and stream state remain those of the solved canonical NeqSim model.
 
 ## Engineering and scientific boundary
 
-This classification is deliberately limited to serialization, structural presence, route equivalence, identical and metadata-version comparison, fail-closed inputs, standard envelope evidence, and packaged transport. It does not establish:
+This classification is deliberately limited to serialization, structural presence, route equivalence, identical, metadata-version, unit and saved-value comparison, fail-closed inputs, standard envelope evidence, and packaged transport. It does not establish:
 
 - complete process-state capture or complete stream-value, equipment-parameter or topology-difference detection;
 - reconstruction, replay, restoration or application of a snapshot to a live model;

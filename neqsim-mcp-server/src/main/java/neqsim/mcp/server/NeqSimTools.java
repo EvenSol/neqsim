@@ -622,7 +622,8 @@ public class NeqSimTools {
    */
   @ToolGuardrails(input = JsonArgumentGuardrail.class)
   @Tool(description = "Compare two simulation state snapshots and return the differences. "
-      + "Shows modified parameters, added/removed equipment, and changed stream conditions. "
+      + "Shows modified parameters, added/removed equipment, and changed stream conditions, "
+      + "with old value, new value and unit. Units are matched by name; connections are not compared. "
       + "Use after saveSimulationState to track design changes between iterations.", inputSchema = @Tool.InputSchema(generator = JsonTextInputSchemaGenerator.class), annotations = @Tool.Annotations(title = "Compare simulation states", readOnlyHint = true, destructiveHint = false, idempotentHint = true, openWorldHint = false))
   public String compareSimulationStates(
       @ToolArg(description = "First state JSON (from saveSimulationState 'state' field)") String stateJson1,

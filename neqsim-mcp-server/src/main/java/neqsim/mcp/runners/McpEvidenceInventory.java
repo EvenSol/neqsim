@@ -492,7 +492,7 @@ public final class McpEvidenceInventory {
           "neqsim-mcp-server/tests/protocol/test_simulation_state_snapshot_protocol.py",
           "neqsim-mcp-server/tests/protocol/test_mcp_server.py",
           "neqsim-mcp-server/docs/evidence/SIMULATION_STATE_SNAPSHOT_CONTRACT.md"};
-      evidenceBoundary = "Identical-snapshot and explicit metadata-version comparison, fail-closed missing inputs, standard envelope evidence, and packaged transport tested; does not establish complete stream-value/equipment-parameter/topology-difference detection, replay or restoration, persistence, numerical accuracy/convergence/conservation, causal diagnosis, plant or control authority, certification or engineering approval";
+      evidenceBoundary = "Identical-snapshot, metadata-version, added/removed-unit and changed saved-value comparison, fail-closed missing and unrecognized inputs, standard envelope evidence, and packaged transport tested; does not establish complete stream-value/equipment-parameter/topology-difference detection, replay or restoration, persistence, numerical accuracy/convergence/conservation, causal diagnosis, plant or control authority, certification or engineering approval";
       break;
     case "generateVisualization":
       benchmarkApplicability = "NOT_APPLICABLE_NON_NUMERICAL_VISUALIZATION_GENERATION";

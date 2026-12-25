@@ -19,6 +19,7 @@ import neqsim.process.processmodel.ProcessSystem;
 import neqsim.process.processmodel.SimulationResult;
 import neqsim.process.processmodel.lifecycle.ProcessModelState;
 import neqsim.process.processmodel.lifecycle.ProcessSystemState;
+import neqsim.process.processmodel.lifecycle.StateChange;
 
 /**
  * Stateless automation and lifecycle runner for MCP integration.
@@ -37,6 +38,15 @@ public class AutomationRunner {
   private static final Gson BATCH_JSON = new GsonBuilder().setStrictness(com.google.gson.Strictness.STRICT).create();
 
   private static final Gson GSON = new GsonBuilder().setPrettyPrinting().serializeSpecialFloatingPointValues().create();
+
+  /** Name of the tool that compares two saved states. */
+  private static final String COMPARE_TOOL = "compareSimulationStates";
+
+  /** Field that only a saved single process has. */
+  private static final String SYSTEM_STATE = "equipmentStates";
+
+  /** Field that only a saved multi-area model has. */
+  private static final String MODEL_STATE = "processStates";
 
   /**
    * Private constructor — all methods are static.
@@ -419,46 +429,127 @@ public class AutomationRunner {
   /**
    * Compares two process states and returns the differences.
    *
+   * <p>
+   * Both texts must be of the same kind: two states from {@link #saveState}, or two saved multi-area models.
+   * </p>
+   *
    * @param stateJson1 the first process state as JSON
    * @param stateJson2 the second process state as JSON
    * @return JSON string with the differences between the two states
    */
   public static String compareStates(String stateJson1, String stateJson2) {
     if (stateJson1 == null || stateJson1.trim().isEmpty()) {
-      return errorJson("compareSimulationStates", "INPUT_ERROR", "First state JSON is null or empty");
+      return errorJson(COMPARE_TOOL, "INPUT_ERROR", "First state JSON is null or empty");
     }
     if (stateJson2 == null || stateJson2.trim().isEmpty()) {
-      return errorJson("compareSimulationStates", "INPUT_ERROR", "Second state JSON is null or empty");
+      return errorJson(COMPARE_TOOL, "INPUT_ERROR", "Second state JSON is null or empty");
     }
     try {
-      ProcessModelState state1 = ProcessModelState.fromJson(stateJson1);
-      ProcessModelState state2 = ProcessModelState.fromJson(stateJson2);
-      ProcessModelState.ModelDiff diff = ProcessModelState.compare(state1, state2);
+      String kind1 = savedStateKind(stateJson1);
+      String kind2 = savedStateKind(stateJson2);
+      if (kind1 == null || kind2 == null) {
+        return errorJson(COMPARE_TOOL, "INPUT_ERROR",
+            (kind1 == null ? "First" : "Second") + " state JSON is not a saved state: it has neither '" + SYSTEM_STATE
+                + "' nor '" + MODEL_STATE + "'. Use the 'state' field of a saveSimulationState reply.");
+      }
+      if (!kind1.equals(kind2)) {
+        return errorJson(COMPARE_TOOL, "INPUT_ERROR", "The states are of different kinds and cannot be compared: "
+            + "the first has '" + kind1 + "' and the second has '" + kind2 + "'.");
+      }
+      ProcessModelState.ModelDiff diff = MODEL_STATE.equals(kind1)
+          ? ProcessModelState.compare(ProcessModelState.fromJson(stateJson1), ProcessModelState.fromJson(stateJson2))
+          : ProcessSystemState.compare(ProcessSystemState.fromJson(stateJson1),
+              ProcessSystemState.fromJson(stateJson2));
 
       JsonObject result = new JsonObject();
       result.addProperty("status", "success");
       result.addProperty("hasChanges", diff.hasChanges());
-      JsonObject diffObj = new JsonObject();
-      JsonArray added = new JsonArray();
-      for (String name : diff.getAddedEquipment()) {
-        added.add(name);
-      }
-      diffObj.add("addedEquipment", added);
-      JsonArray removed = new JsonArray();
-      for (String name : diff.getRemovedEquipment()) {
-        removed.add(name);
-      }
-      diffObj.add("removedEquipment", removed);
-      JsonObject modified = new JsonObject();
-      for (Map.Entry<String, String> entry : diff.getModifiedParameters().entrySet()) {
-        modified.addProperty(entry.getKey(), entry.getValue());
-      }
-      diffObj.add("modifiedParameters", modified);
-      result.add("diff", diffObj);
-      return standardResponse(result, "compareSimulationStates", "simulation state comparison",
-          "Simulation states compared");
+      result.add("diff", diffToJson(diff));
+      result.addProperty("comparisonScope", "Units matched by name, and the values saved for them. Connections between "
+          + "units, and settings that a saved state does not hold, are not compared.");
+      return standardResponse(result, COMPARE_TOOL, "simulation state comparison", "Simulation states compared");
     } catch (Exception e) {
-      return errorJson("compareSimulationStates", "ERROR", "Failed to compare states: " + e.getMessage());
+      return errorJson(COMPARE_TOOL, "ERROR", "Failed to compare states: " + e.getMessage());
+    }
+  }
+
+  /**
+   * Finds out what kind of saved state a JSON text holds.
+   *
+   * @param stateJson JSON text
+   * @return {@link #SYSTEM_STATE}, {@link #MODEL_STATE}, or null when the text is not a saved state
+   */
+  private static String savedStateKind(String stateJson) {
+    JsonElement parsed = JsonParser.parseString(stateJson);
+    if (!parsed.isJsonObject()) {
+      return null;
+    }
+    JsonObject state = parsed.getAsJsonObject();
+    if (state.has(SYSTEM_STATE) && state.get(SYSTEM_STATE).isJsonArray()) {
+      return SYSTEM_STATE;
+    }
+    return state.has(MODEL_STATE) && state.get(MODEL_STATE).isJsonObject() ? MODEL_STATE : null;
+  }
+
+  /**
+   * Writes a state difference as JSON.
+   *
+   * @param diff differences between two states
+   * @return JSON object with added and removed units, changed values as records and the same changes as short texts
+   */
+  private static JsonObject diffToJson(ProcessModelState.ModelDiff diff) {
+    JsonObject json = new JsonObject();
+    json.add("addedEquipment", toJsonArray(diff.getAddedEquipment()));
+    json.add("removedEquipment", toJsonArray(diff.getRemovedEquipment()));
+    JsonObject modified = new JsonObject();
+    for (Map.Entry<String, String> entry : diff.getModifiedParameters().entrySet()) {
+      modified.addProperty(entry.getKey(), entry.getValue());
+    }
+    json.add("modifiedParameters", modified);
+    JsonArray changes = new JsonArray();
+    for (StateChange change : diff.getChanges()) {
+      JsonObject record = new JsonObject();
+      if (change.getArea() != null) {
+        record.addProperty("area", change.getArea());
+      }
+      record.addProperty("unit", change.getUnitName());
+      record.addProperty("property", change.getProperty());
+      addSavedValue(record, "oldValue", change.getOldValue());
+      addSavedValue(record, "newValue", change.getNewValue());
+      record.addProperty("measurementUnit", change.getMeasurementUnit());
+      changes.add(record);
+    }
+    json.add("changes", changes);
+    return json;
+  }
+
+  /**
+   * Writes names as a JSON array.
+   *
+   * @param names names to write
+   * @return JSON array with the names in the same order
+   */
+  private static JsonArray toJsonArray(List<String> names) {
+    JsonArray array = new JsonArray();
+    for (String name : names) {
+      array.add(name);
+    }
+    return array;
+  }
+
+  /**
+   * Adds one saved value to a change record. The field is left out when that state does not hold the value. NaN and
+   * infinity are not valid JSON numbers and are written as text.
+   *
+   * @param record change record that receives the value
+   * @param field name of the field
+   * @param value a Double or String, or null when the value was not saved
+   */
+  private static void addSavedValue(JsonObject record, String field, Object value) {
+    if (value instanceof Double && Double.isFinite((Double) value)) {
+      record.addProperty(field, (Double) value);
+    } else if (value != null) {
+      record.addProperty(field, value.toString());
     }
   }
 

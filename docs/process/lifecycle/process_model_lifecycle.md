@@ -276,7 +276,26 @@ System.out.println("Added: " + diff.getAddedEquipment());
 System.out.println("Removed: " + diff.getRemovedEquipment());
 System.out.println("Modified: " + diff.getModifiedParameters());
 System.out.println("Has changes: " + diff.hasChanges());
+
+for (StateChange change : diff.getChanges()) {
+  // export::K1.outletPressure: 20.0 -> 25.0 bara
+  System.out.println(change);
+}
 ```
+
+Use `ProcessSystemState.compare(oldState, newState)` in the same way for a single process. The names then have no
+`area::` in front.
+
+How the comparison works:
+
+- Areas and units are matched by name. A renamed unit is one removed and one added.
+- For a unit in both states, all saved numbers and texts, the equipment type, and the temperature, pressure, number of
+  phases, composition and thermodynamic model of its fluid are compared.
+- Numbers that differ by less than a relative 1e-6 are equal, so solver noise is not reported. There is also a small
+  absolute limit for values near zero: 1e-3 W for power and duty, 1e-15 for mole fractions and 1e-9 for other values.
+- A change upstream also changes the results downstream, and all of them are reported.
+- Not compared: connections between units, remaining recycle errors, solver settings, and settings that the state does
+  not hold, such as a pipe diameter. Such a setting shows only through the results it changes.
 
 ### Schema Migration
 

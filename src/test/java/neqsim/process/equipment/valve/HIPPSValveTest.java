@@ -514,6 +514,37 @@ class HIPPSValveTest {
     assertTrue(hippsValve.hasTripped());
   }
 
+  /** A 2oo3 group with one transmitter removed must still trip when the other two are in alarm. */
+  @Test
+  void removedTransmitterDoesNotStopTheOthersFromTripping() {
+    hippsValve = new HIPPSValve("HIPPS-XV-015", feedStream);
+    hippsValve.setVotingLogic(HIPPSValve.VotingLogic.TWO_OUT_OF_THREE);
+    AlarmConfig alarmConfig = AlarmConfig.builder().highHighLimit(90.0).deadband(2.0).delay(0.0).unit("bara").build();
+    PressureTransmitter[] transmitters = new PressureTransmitter[3];
+    for (int i = 0; i < transmitters.length; i++) {
+      transmitters[i] = new PressureTransmitter("PT-" + i, feedStream);
+      transmitters[i].setAlarmConfig(alarmConfig);
+      hippsValve.addPressureTransmitter(transmitters[i]);
+    }
+    assertFalse(hippsValve.isVotingDegraded());
+    assertFalse(hippsValve.toString().contains("DEGRADED"));
+
+    hippsValve.removePressureTransmitter(transmitters[2]);
+    assertTrue(hippsValve.isVotingDegraded());
+    assertTrue(hippsValve.getDiagnostics().contains("DEGRADED: 2 of 3 transmitters)"));
+
+    transmitters[0].evaluateAlarm(92.0, 1.0, 1.0);
+    hippsValve.runTransient(0.1, UUID.randomUUID());
+    assertFalse(hippsValve.hasTripped(), "one vote is not enough for 2oo3");
+
+    transmitters[1].evaluateAlarm(92.0, 1.0, 1.0);
+    hippsValve.runTransient(0.1, UUID.randomUUID());
+    assertTrue(hippsValve.hasTripped());
+
+    hippsValve.removePressureTransmitter(transmitters[1]);
+    assertTrue(hippsValve.toString().contains("can not trip on pressure"));
+  }
+
   @Test
   void testSILRatingValidation() {
     hippsValve = new HIPPSValve("HIPPS-XV-015", feedStream);

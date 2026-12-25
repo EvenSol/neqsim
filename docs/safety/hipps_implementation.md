@@ -38,7 +38,11 @@ The current source-backed sequence is:
 1. Construct `HIPPSValve(String, StreamInterface)`.
 2. Configure each pressure transmitter and add it with
    `addPressureTransmitter(MeasurementDeviceInterface)`.
-3. Select the nested `HIPPSValve.VotingLogic`.
+3. Select the nested `HIPPSValve.VotingLogic`. A transmitter that is missing or taken out
+   with `removePressureTransmitter` gives no vote, and the votes needed stay the same: 2oo3
+   with two transmitters left trips when both are in alarm. `isVotingDegraded()` and the
+   diagnostics show an incomplete group. A warning is logged when a removal leaves too few
+   transmitters to trip the valve.
 4. Set project-specific transient inputs such as `setClosureTime(double)`.
 5. Advance the model with `runTransient(double, UUID)` using seconds and a stable
    calculation identity.

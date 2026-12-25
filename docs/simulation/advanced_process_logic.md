@@ -197,7 +197,7 @@ Generic voting logic for redundant sensors or conditions, applicable beyond just
 ### Key Features
 - **Digital voting**: Boolean conditions (1oo2, 2oo3, etc.)
 - **Analog voting**: Continuous values (median, average, mid-value)
-- **Fault handling**: Excludes faulty sensors from voting
+- **Fault handling**: Leaves out sensors that are faulty or read null, NaN or infinite
 - **Standard patterns**: 1oo1, 1oo2, 2oo2, 2oo3, 2oo4, 3oo4
 
 ### Example - Digital Voting
@@ -207,9 +207,31 @@ VotingEvaluator<Boolean> voting = new VotingEvaluator<>(VotingPattern.TWO_OUT_OF
 voting.addInput(pt1.isHigh(), pt1.isFaulty());
 voting.addInput(pt2.isHigh(), pt2.isFaulty());
 voting.addInput(pt3.isHigh(), pt3.isFaulty());
+voting.setTripOnLostVotingCapacity(true); // choose this from the safety requirements
 
 boolean alarmActive = voting.evaluateDigital();
+boolean sensorLost = voting.isDegraded();
 ```
+
+Add every sensor in the pattern, also a broken one (`faulty = true`). `evaluateDigital()`
+throws an `IllegalStateException` when the number of inputs differs from the pattern.
+
+### What a Faulty Sensor Does
+
+A faulty sensor gives no vote, and the number of votes needed does not change:
+
+| Pattern | Works with one faulty sensor as | Sensors that can be lost before the vote can not trip |
+|---------|---------------------------------|--------------------------------------------------------|
+| 1oo1 | No vote possible | 0 |
+| 1oo2 | 1oo1 | 1 |
+| 2oo2 | No vote possible | 0 |
+| 2oo3 | 2oo2 | 1 |
+| 2oo4 | 2oo3 | 2 |
+| 3oo4 | 3oo3 | 1 |
+
+When more sensors are lost, `isVotingCapacityLost()` is true and `evaluateDigital()` gives the
+answer chosen with `setTripOnLostVotingCapacity(boolean)`: trip, or no trip with a warning in
+the log (the default, as in `HIPPSLogic`). `isDegraded()` is true as soon as one sensor is lost.
 
 ### Example - Analog Voting
 ```java
@@ -221,8 +243,11 @@ tempVoting.addInput(tt3.getValue(), tt3.isFaulty());
 
 double temperature = tempVoting.evaluateMedian();  // Most reliable
 double tempAvg = tempVoting.evaluateAverage();     // Alternative
-double tempMid = tempVoting.evaluateMidValue();    // For 3 sensors
+double tempMid = tempVoting.evaluateMidValue();    // Needs 3 good sensors
 ```
+
+A reading that is null, NaN or infinite is left out in the same way as a faulty sensor. The
+methods throw an `IllegalStateException` when too few good readings are left.
 
 ### Applications
 - Critical process measurements (pressure, temperature, flow)
@@ -318,7 +343,7 @@ pressureVoting.addInput(pt1.getValue(), pt1.isFaulty());
 pressureVoting.addInput(pt2.getValue(), pt2.isFaulty());
 pressureVoting.addInput(pt3.getValue(), pt3.isFaulty());
 
-double votedPressure = pressureVoting.evaluateMedian();
+double votedPressure = pressureVoting.evaluateMedian(); // throws if all three are lost
 
 // Use voted pressure for HIPPS
 if (votedPressure > hippsSetpoint) {
@@ -346,7 +371,7 @@ if (votedPressure > hippsSetpoint) {
 9. **2oo3 is standard** for safety systems (good balance)
 10. **Median is preferred** over average for safety (outlier rejection)
 11. **Track faulty sensors** and enforce bypass limits
-12. **Test voting logic** with sensor failures
+12. **Test voting logic** with sensor failures, and choose the answer for lost voting capacity
 
 ### Conditional Logic
 13. **Keep conditions simple** - one comparison per condition

@@ -2,7 +2,7 @@
 name: neqsim-process-safety
 version: "1.7.0"
 description: "Process safety methodology - barriers, PSFs/SCEs, HAZOP, LOPA, SIL per IEC 61511, integrated safety response, change revalidation, bow-tie, risk matrix, TR3001 overpressure studies, trapped-liquid rupture. USE WHEN: a task needs barrier registers, hazard identification, LOPA, SIF SIL assignment, ESD/blowdown/relief/flare evidence, safety revalidation, overpressure governing cases, PFP demand or risk evaluation. Anchors on neqsim.process.safety.barrier, .risk, .overpressure, .rupture."
-last_verified: "2026-12-15"
+last_verified: "2026-12-25"
 requires:
   java_packages: [neqsim.process.safety.barrier, neqsim.process.safety.risk, neqsim.process.safety.overpressure, neqsim.process.safety.rupture, neqsim.process.safety.risk.sis.nog070, neqsim.process.safety.esd, neqsim.process.safety.api14c, neqsim.process.safety.compliance]
 ---
@@ -334,7 +334,9 @@ Recommended sequence:
 2. Apply one controlled initiating event on the scenario copy.
 3. Bind sensor channels to live process properties, including response delay and an explicit
    `FaultMode` for degraded cases.
-4. Use the SRS MooN `VotingPattern` and logic-solver delay.
+4. Use the SRS MooN `VotingPattern` and logic-solver delay. For a vote outside this class, use
+   `VotingEvaluator`: add every sensor, also the faulty ones, choose
+   `setTripOnLostVotingCapacity(...)` from the SRS, and report `isDegraded()`.
 5. Define dynamic criteria for the actual safe state and deadline, such as ESD valve opening,
    protected pressure, compressor state, or depressuring pressure.
 6. Review `DynamicSafetyScenarioResult.getLogicEvidence()` for readings, bypass/fault state, vote

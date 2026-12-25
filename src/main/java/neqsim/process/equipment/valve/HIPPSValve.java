@@ -6,6 +6,8 @@ import java.util.UUID;
 import neqsim.process.alarm.AlarmLevel;
 import neqsim.process.equipment.stream.StreamInterface;
 import neqsim.process.measurementdevice.MeasurementDeviceInterface;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
 /**
  * High Integrity Pressure Protection System (HIPPS) Valve.
@@ -74,6 +76,9 @@ public class HIPPSValve extends ThrottlingValve {
   /** Serialization version UID. */
   private static final long serialVersionUID = 1000;
 
+  /** Logger for lost voting capacity. */
+  private static final Logger logger = LogManager.getLogger(HIPPSValve.class);
+
   /** List of pressure transmitters providing redundancy. */
   private final List<MeasurementDeviceInterface> pressureTransmitters = new ArrayList<>();
 
@@ -130,26 +135,34 @@ public class HIPPSValve extends ThrottlingValve {
    */
   public enum VotingLogic {
     /** 1 out of 1: Single transmitter (simplest, used for SIL 1). */
-    ONE_OUT_OF_ONE("1oo1"),
+    ONE_OUT_OF_ONE("1oo1", 1, 1),
     /** 1 out of 2: Any one trips (high availability, some spurious trips). */
-    ONE_OUT_OF_TWO("1oo2"),
+    ONE_OUT_OF_TWO("1oo2", 1, 2),
     /** 2 out of 2: Both must trip (low spurious, lower availability). */
-    TWO_OUT_OF_TWO("2oo2"),
+    TWO_OUT_OF_TWO("2oo2", 2, 2),
     /** 2 out of 3: Any two trip (balanced, typical for SIL 2/3). */
-    TWO_OUT_OF_THREE("2oo3"),
+    TWO_OUT_OF_THREE("2oo3", 2, 3),
     /** 2 out of 4: Any two trip (higher availability). */
-    TWO_OUT_OF_FOUR("2oo4");
+    TWO_OUT_OF_FOUR("2oo4", 2, 4);
 
     /** Compact voting notation. */
     private final String notation;
+    /** Number of transmitters in alarm needed for a trip. */
+    private final int requiredVotes;
+    /** Number of transmitters in a complete group. */
+    private final int totalTransmitters;
 
     /**
      * Creates a voting-logic option.
      *
      * @param notation compact voting notation
+     * @param requiredVotes number of transmitters in alarm needed for a trip
+     * @param totalTransmitters number of transmitters in a complete group
      */
-    VotingLogic(String notation) {
+    VotingLogic(String notation, int requiredVotes, int totalTransmitters) {
       this.notation = notation;
+      this.requiredVotes = requiredVotes;
+      this.totalTransmitters = totalTransmitters;
     }
 
     /**
@@ -159,6 +172,24 @@ public class HIPPSValve extends ThrottlingValve {
      */
     public String getNotation() {
       return notation;
+    }
+
+    /**
+     * Returns the number of transmitters in alarm needed for a trip.
+     *
+     * @return votes needed
+     */
+    public int getRequiredVotes() {
+      return requiredVotes;
+    }
+
+    /**
+     * Returns the number of transmitters in a complete group.
+     *
+     * @return transmitter count
+     */
+    public int getTotalTransmitters() {
+      return totalTransmitters;
     }
   }
 
@@ -203,10 +234,27 @@ public class HIPPSValve extends ThrottlingValve {
   /**
    * Removes a pressure transmitter from the array (e.g., failed transmitter).
    *
+   * <p>
+   * The votes needed stay the same, so 2oo3 with one transmitter removed trips when both of the others are in alarm. A
+   * warning is logged when too few are left to trip the valve.
+   * </p>
+   *
    * @param transmitter pressure transmitter to remove
    */
   public void removePressureTransmitter(MeasurementDeviceInterface transmitter) {
-    pressureTransmitters.remove(transmitter);
+    if (pressureTransmitters.remove(transmitter) && pressureTransmitters.size() < votingLogic.getRequiredVotes()) {
+      logger.warn("{}: {} voting has only {} transmitters left and can not trip on pressure", getName(),
+          votingLogic.getNotation(), pressureTransmitters.size());
+    }
+  }
+
+  /**
+   * Checks if fewer transmitters are connected than the voting logic asks for.
+   *
+   * @return true if the voting group is not complete
+   */
+  public boolean isVotingDegraded() {
+    return pressureTransmitters.size() < votingLogic.getTotalTransmitters();
   }
 
   /**
@@ -458,31 +506,15 @@ public class HIPPSValve extends ThrottlingValve {
   /**
    * Evaluates voting logic to determine if HIPPS should trip.
    *
+   * <p>
+   * Only the transmitters in alarm are counted. A missing transmitter gives no vote, but must not stop the others from
+   * closing the valve.
+   * </p>
+   *
    * @return true if voting logic condition is met
    */
   private boolean evaluateVotingLogic() {
-    int activeCount = getActiveTransmitterCount();
-    int totalCount = pressureTransmitters.size();
-
-    // Handle case where no transmitters configured
-    if (totalCount == 0) {
-      return false;
-    }
-
-    switch (votingLogic) {
-    case ONE_OUT_OF_ONE:
-      return totalCount >= 1 && activeCount >= 1;
-    case ONE_OUT_OF_TWO:
-      return totalCount >= 2 && activeCount >= 1;
-    case TWO_OUT_OF_TWO:
-      return totalCount >= 2 && activeCount >= 2;
-    case TWO_OUT_OF_THREE:
-      return totalCount >= 3 && activeCount >= 2;
-    case TWO_OUT_OF_FOUR:
-      return totalCount >= 4 && activeCount >= 2;
-    default:
-      return false;
-    }
+    return getActiveTransmitterCount() >= votingLogic.getRequiredVotes();
   }
 
   /**
@@ -610,7 +642,7 @@ public class HIPPSValve extends ThrottlingValve {
     sb.append("  SIL Rating: ").append(silRating).append("\n");
     sb.append("  Voting Logic: ").append(votingLogic.getNotation()).append("\n");
     sb.append("  Transmitters: ").append(getActiveTransmitterCount()).append(" active / ")
-        .append(pressureTransmitters.size()).append(" total\n");
+        .append(pressureTransmitters.size()).append(" total").append(getVotingCapacityNote()).append("\n");
     sb.append("  Closure Time: ").append(String.format("%.1f", closureTime)).append(" s\n");
     sb.append("  Spurious Trips: ").append(spuriousTripCount).append("\n");
     sb.append("  Proof Test Due: ").append(isProofTestDue() ? "YES" : "NO").append(" (")
@@ -623,6 +655,21 @@ public class HIPPSValve extends ThrottlingValve {
   }
 
   /**
+   * Describes missing transmitters for the status and diagnostic text.
+   *
+   * @return empty when the group is complete or the valve is tripped by external logic only
+   */
+  private String getVotingCapacityNote() {
+    int connected = pressureTransmitters.size();
+    if (connected == 0 || !isVotingDegraded()) {
+      return "";
+    }
+    String consequence = connected < votingLogic.getRequiredVotes() ? ", can not trip on pressure" : "";
+    return " (DEGRADED: " + connected + " of " + votingLogic.getTotalTransmitters() + " transmitters" + consequence
+        + ")";
+  }
+
+  /**
    * Gets diagnostic information for safety analysis.
    *
    * @return diagnostic string with detailed HIPPS metrics
@@ -632,7 +679,8 @@ public class HIPPSValve extends ThrottlingValve {
     sb.append("=== HIPPS DIAGNOSTICS ===\n");
     sb.append("System: ").append(getName()).append("\n");
     sb.append("SIL Rating: SIL ").append(silRating).append("\n");
-    sb.append("Configuration: ").append(votingLogic.getNotation()).append(" voting\n");
+    sb.append("Configuration: ").append(votingLogic.getNotation()).append(" voting").append(getVotingCapacityNote())
+        .append("\n");
     sb.append("Closure Time: ").append(closureTime).append(" s\n");
     sb.append("\nTransmitter Status:\n");
     for (int i = 0; i < pressureTransmitters.size(); i++) {

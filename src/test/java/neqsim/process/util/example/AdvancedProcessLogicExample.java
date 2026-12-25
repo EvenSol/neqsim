@@ -132,6 +132,15 @@ public class AdvancedProcessLogicExample {
     logger.printf(org.apache.logging.log4j.Level.INFO, "High pressure alarm (>%.1f bara): %s\n", alarmSetpoint,
         highPressureAlarm ? "ACTIVE" : "INACTIVE");
 
+    // PT-103 breaks: the two good transmitters still give the alarm, and the group reports that it is degraded
+    digitalVoting.clearInputs();
+    digitalVoting.setTripOnLostVotingCapacity(true); // trip if a second transmitter is lost
+    digitalVoting.addInput(pt1High, false);
+    digitalVoting.addInput(pt2High, false);
+    digitalVoting.addInput(false, true);
+    logger.info("High pressure alarm with PT-103 faulty: {} (degraded: {})",
+        digitalVoting.evaluateDigital() ? "ACTIVE" : "INACTIVE", digitalVoting.isDegraded());
+
     // ======================================================================================
     // FEATURE 2: STARTUP LOGIC WITH PERMISSIVES
     // ======================================================================================

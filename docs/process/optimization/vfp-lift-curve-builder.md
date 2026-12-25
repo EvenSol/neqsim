@@ -111,6 +111,12 @@ published flow-regime map (Beggs and Brill, 1973) and gives the same pressure dr
 synthetic 2000 m vertical live-oil well at 6 kg/s, `PipeBeggsAndBrills` and `BEGGS_BRILL_FLOW_MAP` both give 80.0 bar and
 `BEGGS_BRILL` gives 100.4 bar. Validate any choice against well tests.
 
+All correlations find the phases by type, combine oil and water to one liquid with volume-weighted density and
+viscosity, and set the temperature of each segment from the temperature model. Without gas or without liquid they all
+give the same single-phase result. With gas and liquid, the column is never lighter than the same phases flowing
+without slip. `HAGEDORN_BROWN` uses a simplified holdup that tends to fill the tubing with liquid, so its bottomhole
+pressure for oil wells is on the high side; prefer `BEGGS_BRILL_FLOW_MAP`.
+
 ## Interpolation check
 
 `Result.interpolate(...)` reproduces the multilinear interpolation of the simulator, so off-grid accuracy can be

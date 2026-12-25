@@ -90,8 +90,9 @@ exporter uses a placeholder correlation and logs a warning. The JSON face is `ne
 
 - **Gas and gas-condensate wells: `GRAY`** (`TubingVlpProvider` default). Beggs-Brill over-predicts lean-gas
   tubing pressure drop by about 2x in near-vertical flow (holdup of the order of 2x the no-slip value); NeqSim now
-  logs a warning for gas fraction above 0.97 and inclination above 30 degrees. Hagedorn-Brown, Hasan-Kabir and
-  Duns-Ros currently address phases by index and can fail on 20+ component fluids; test before use.
+  logs a warning for gas fraction above 0.97 and inclination above 30 degrees. All
+  correlations read phases by type, combine oil and water, follow the temperature profile and agree for one phase.
+  `HAGEDORN_BROWN` has a simplified holdup that gives too high BHP for oil wells (183 bara against 149 with the flow map).
 - **Oil wells**: `HASAN_KABIR` or `BEGGS_BRILL_FLOW_MAP` (same regime map as `PipeBeggsAndBrills`). `BEGGS_BRILL` uses
   segregated-flow holdup in every regime and over-predicted a synthetic live-oil well by 20 bar in 80. Either way, validated against test points; calibrate roughness and a liquid
   holdup/friction multiplier on well tests, not on the VFP.

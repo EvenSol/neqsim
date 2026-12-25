@@ -21,6 +21,15 @@ flow. This page covers the three main correlations, when to use each, and code e
 - **All-inclination with flow patterns:** Mukherjee-Brill — provides flow pattern identification (stratified, slug, annular, bubble)
 - **Quick estimates / general pipelines:** Beggs & Brill — widest adoption, well understood limitations
 
+## Gas, Oil and Water Together
+
+The correlations know one gas and one liquid. `PipeHagedornBrown`, `PipeGray` and
+`PipeMukherjeeAndBrill` therefore combine oil and water: the volume flows are added,
+and density, viscosity and gas-liquid surface tension are weighted by volume flow.
+At constant mass flow, the pressure drop in upward flow rises with the water content.
+Slip between oil and water and emulsion viscosity are not included, so treat a well
+with a tight emulsion as a screening result.
+
 ## Hagedorn-Brown Correlation
 
 The Hagedorn-Brown (1965) method is an empirical holdup correlation developed for
@@ -76,9 +85,8 @@ bound and reports the last computed segment through `getLiquidHoldup()`.
 
 For Mukherjee-Brill holdup, compare the final segment with the local gas and liquid
 velocity numbers. Horizontal and uphill flow share coefficients. Downhill flow
-uses separate stratified and non-stratified sets. In wet condensate with both
-oil and water present, this correlation uses gas and oil only. Treat the result
-as a two-phase screen. Beggs-Brill mixture viscosity profiles use cP.
+uses separate stratified and non-stratified sets. Beggs-Brill mixture viscosity
+profiles use cP.
 
 
 ### Flow Patterns

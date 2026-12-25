@@ -1305,7 +1305,8 @@ profiles on failure and report the assumed slip and film geometry to the flow-as
 program). Prefer it over Beggs & Brill for vertical/near-vertical gas-condensate
 tubing where the superficial gas velocity is high (> ~4.6 m/s), the tubing is
 small (< ~3.5 in), and condensate loading is low (< ~50 bbl/MMscf). It predicts
-in-situ liquid holdup and a condensate-film effective roughness.
+in-situ liquid holdup and a condensate-film effective roughness. Condensate and water
+are combined to one liquid with volume-weighted density and viscosity.
 
 ```java
 PipeGray well = new PipeGray("Gray well", inletStream);   // gas-condensate wellstream

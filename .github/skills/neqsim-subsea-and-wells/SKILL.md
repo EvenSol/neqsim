@@ -695,7 +695,7 @@ Use this when a gas/condensate well + flowline + compressor model must give a pr
   `HAGEDORN_BROWN`, `HASAN_KABIR`, `DUNS_ROS` threw NaN-Z / absurd results with a 26-component PR78 fluid. Check each correlation on one point first.
 - **One inclination per instance (single-section mode):** `TubingPerformance` (pipeline package) takes one length/diameter/inclination unless a survey is set. For a deviated well call
   `setSurvey(md, tvd, innerDiameter)` (wellhead first, one ID per interval); it integrates section by section and `calculateInletPressureForOutlet(fluid, whp, tol)` gives the BHP for a wellhead pressure.
-  Chained instances (inclination from `asin(dTVD/dMD)`, outlet pressure carried forward) agree with the survey within 0.05 bar. Gray and Beggs-Brill now read gas and liquid by phase type, so a trace of water no longer jumps the pressure drop.
+  Chained instances (inclination from `asin(dTVD/dMD)`, outlet pressure carried forward) agree with the survey within 0.05 bar. All correlations read gas and liquid by phase type, so a trace of water does not jump the pressure drop.
 - **VFP tables from this chain:** see `neqsim-vfp-lift-curves` (builder, axes, rate cap, validation).
 - **Calibrate roughness, nothing else, on gauge rows:** 173 TWGP downhole-gauge rows gave roughness 1.2e-5 m, wellhead-pressure bias 0.0 bar, RMSE 0.4 bar.
   Reuse the same roughness for wells without gauges and flag it.

@@ -62,24 +62,26 @@ System.out.println("Effective rate: " + result.getEffectiveTaxRate() * 100 + "%"
 
 The following countries are available in `TaxModelRegistry`:
 
-| Code | Country | Fiscal System | Marginal Rate |
-|------|---------|---------------|---------------|
-| NO | Norway | Concessionary | 78% (22% corp + 56% resource) |
-| UK | United Kingdom | Concessionary | 40% (30% corp + 10% resource) |
-| US-GOM | Gulf of Mexico | Concessionary + Royalty | 21% + 18.75% royalty |
-| BR | Brazil (Concession) | Concessionary + Royalty | 34% + 10% royalty |
-| BR-PSA | Brazil Pre-Salt | Production Sharing | 34% + profit share |
-| BR-DW | Brazil Deep Water | Special Participation | 34% + special tax |
-| AO | Angola | PSC | 30% + 60% profit share |
-| NG | Nigeria | PSC | 30% + 51% profit share |
-| AU | Australia | PRRT | 70% (30% corp + 40% PRRT) |
-| MY | Malaysia | PSC | 24% + 70% profit share |
-| ID | Indonesia | Cost Recovery PSC | 35% |
-| AE | UAE | Concessionary | 55% |
-| CA-AB | Canada - Alberta | Concessionary + Royalty | 27% |
-| GY | Guyana | PSC | 25% |
-| EG | Egypt | PSC | 40.5% |
-| KZ | Kazakhstan | Concessionary | 37.5% |
+| Code | Country | Fiscal system | Tax on profit | Royalty | Cost recovery limit | State's share of profit oil |
+|------|---------|---------------|---------------|---------|---------------------|-----------------------------|
+| NO | Norway | Concessionary | 78% (22% corp + 56% resource) | - | - | - |
+| UK | United Kingdom | Concessionary | 40% (30% corp + 10% resource) | - | - | - |
+| US-GOM | Gulf of Mexico | Concessionary | 21% | 18.75% | - | - |
+| BR | Brazil (Concession) | Concessionary | 34% | 10% | - | - |
+| BR-PSA | Brazil Pre-Salt | Production sharing | 34% | 15% | 50% | 60% |
+| BR-DW | Brazil Deep Water | Concessionary | 59% (34% corp + 25% special participation) | 15% | - | - |
+| AO | Angola | Production sharing | 30% | - | 50% | 60% |
+| NG | Nigeria | Production sharing | 50% | - | 80% | 55% |
+| AU | Australia | Concessionary (PRRT) | 70% (30% corp + 40% PRRT) | - | - | - |
+| MY | Malaysia | Production sharing | 38% | 10% | 70% | 70% |
+| ID | Indonesia | Production sharing (gross split) | 22% | - | 0% | 57% |
+| AE | UAE | Concessionary | 55% | 20% | - | - |
+| CA-AB | Canada - Alberta | Concessionary | 23% | 25% | - | - |
+| GY | Guyana | Production sharing | 25% | 2% | 75% | 50% |
+| EG | Egypt | Production sharing | 40.6% | 10% | 40% | 80% |
+| KZ | Kazakhstan | Concessionary | 20% + windfall tax | 5% | - | - |
+
+The rates are stored examples for screening. Check them against the law and the contract.
 
 ### Custom Tax Parameters
 
@@ -149,6 +151,38 @@ System.out.println("IRR: " + result.getIrr() * 100 + "%");
 System.out.println("Payback: " + result.getPaybackYears() + " years");
 System.out.println(result.toMarkdownTable());
 ```
+
+### Royalty and Production Sharing
+
+The yearly cash flow is what the contractor keeps. `CashFlowEngine` takes these steps each year:
+
+1. Revenue after tariffs and fees.
+2. Royalty is a share of that revenue.
+3. With production sharing (`isPscSystem()`), the year's investment and operating cost go into
+   one cost account. The contractor recovers cost from the account, up to the cost recovery
+   limit times the revenue after royalty. The rest stays in the account for later years.
+4. The revenue that is left is profit oil. The state takes its share of it.
+5. Tax is calculated on what the contractor has left after operating cost and depreciation.
+
+```java
+CashFlowEngine angola = new CashFlowEngine("AO");
+angola.setCapex(600.0, 2027);
+angola.setOpexPercentOfCapex(0.0);
+angola.setFixedOpexPerYear(40.0);
+angola.setOilPrice(75.0);
+angola.setOilTariff(0.0);
+for (int year = 2028; year <= 2035; year++) {
+  angola.addAnnualProduction(year, 5.0e6, 0.0, 0.0);
+}
+CashFlowResult result = angola.calculate(0.08);
+double npv = result.getNpv();                            // 263 MUSD
+double stateShare = result.getTotalStateProfitShare();   // 1224 MUSD
+double royalty = result.getTotalRoyalty();               // 0 in Angola, 300 with "BR"
+```
+
+`getRoyalty()` and `getStateProfitShare()` give the amounts of each year. The state's share is
+fixed. Use `PscBidEconomics` when it follows the oil price or the rate. State participation (an
+ownership share) is not taken out, so the cash flow is for the whole license.
 
 ### Switching Tax Models
 

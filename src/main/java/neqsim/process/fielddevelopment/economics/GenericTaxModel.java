@@ -206,7 +206,8 @@ public class GenericTaxModel implements TaxModel {
 
   @Override
   public double calculateRoyalty(double grossRevenue) {
-    return grossRevenue * parameters.getRoyaltyRate();
+    // Fees above the sales value can make the revenue negative. The state does not pay royalty back for that.
+    return Math.max(0.0, grossRevenue) * parameters.getRoyaltyRate();
   }
 
   @Override
@@ -290,6 +291,11 @@ public class GenericTaxModel implements TaxModel {
    * <p>
    * For PSC systems, after cost recovery, the profit oil/gas is split between the government and contractor according
    * to the profit sharing terms.
+   * </p>
+   *
+   * <p>
+   * This is the split of a single year, before royalty and without costs carried over from earlier years.
+   * {@link CashFlowEngine} follows the whole project.
    * </p>
    *
    * @param grossRevenue total revenue

@@ -20,7 +20,15 @@ import neqsim.process.fielddevelopment.concept.OilEquivalent;
  * <li><b>OPEX</b>: Operating expenditures (fixed and variable)</li>
  * <li><b>Taxes</b>: Country-specific tax models via {@link TaxModel} interface</li>
  * <li><b>Tariffs</b>: Transport and processing tariffs</li>
+ * <li><b>Royalty</b>: Share of the revenue after tariffs and fees</li>
+ * <li><b>Production sharing</b>: Cost recovery and the state's share of profit oil, for contracts of that type</li>
  * </ul>
+ *
+ * <p>
+ * The cash flow of a year is what the contractor keeps: revenue after tariffs and fees, minus operating cost,
+ * investment, royalty, the state's share of profit oil, and tax. It is for the whole license. State participation (an
+ * ownership share) is not taken out.
+ * </p>
  *
  * <h2>Key Metrics</h2>
  * <p>
@@ -440,6 +448,9 @@ public class CashFlowEngine implements Serializable {
 
     // Reset tax model loss carry-forward for new project
     taxModel.reset();
+    FiscalParameters fiscalTerms = taxModel.getParameters();
+    ProductionSharingAccount sharingAccount = fiscalTerms.isPscSystem() ? new ProductionSharingAccount(fiscalTerms)
+        : null;
 
     List<AnnualCashFlow> annualCashFlows = new ArrayList<AnnualCashFlow>();
     double cumulativeCashFlow = 0.0;
@@ -483,14 +494,20 @@ public class CashFlowEngine implements Serializable {
       double depreciation = calculateDepreciation(year);
       double uplift = calculateUplift(year);
 
-      // Calculate taxes using country-specific tax model
-      TaxModel.TaxResult taxResult = taxModel.calculateTax(netRevenue, opex, depreciation, uplift);
+      // Royalty comes first, then the state's share of what is left after cost recovery
+      double royalty = taxModel.calculateRoyalty(netRevenue);
+      double stateProfitShare = sharingAccount == null ? 0.0
+          : sharingAccount.shareYear(netRevenue - royalty, opex + capex);
 
-      // Cash flow (before tax = net revenue - opex - capex)
+      // Calculate taxes using country-specific tax model. The tax model takes out the royalty itself. The state's share
+      // is not income for the contractor, so it is deducted together with the operating cost.
+      TaxModel.TaxResult taxResult = taxModel.calculateTax(netRevenue, opex + stateProfitShare, depreciation, uplift);
+
+      // Cash flow before royalty, the state's profit share and tax
       double preTaxCashFlow = netRevenue - opex - capex;
 
-      // After-tax cash flow = pre-tax cash flow - tax
-      double afterTaxCashFlow = preTaxCashFlow - taxResult.getTotalTax();
+      // Cash flow that the contractor keeps
+      double afterTaxCashFlow = preTaxCashFlow - royalty - stateProfitShare - taxResult.getTotalTax();
 
       // Cumulative cash flow
       cumulativeCashFlow += afterTaxCashFlow;
@@ -507,8 +524,8 @@ public class CashFlowEngine implements Serializable {
 
       // Create annual record
       AnnualCashFlow annual = new AnnualCashFlow(year, grossRevenue, tariff, processingFee, netRevenue, capex, opex,
-          depreciation, uplift, taxResult.getCorporateTax(), taxResult.getPetroleumTax(), taxResult.getTotalTax(),
-          preTaxCashFlow, afterTaxCashFlow, cumulativeCashFlow, discountedCashFlow);
+          depreciation, uplift, royalty, stateProfitShare, taxResult.getCorporateTax(), taxResult.getPetroleumTax(),
+          taxResult.getTotalTax(), preTaxCashFlow, afterTaxCashFlow, cumulativeCashFlow, discountedCashFlow);
       annualCashFlows.add(annual);
     }
 
@@ -960,6 +977,8 @@ public class CashFlowEngine implements Serializable {
     private final double opex;
     private final double depreciation;
     private final double uplift;
+    private final double royalty;
+    private final double stateProfitShare;
     private final double corporateTax;
     private final double petroleumTax;
     private final double totalTax;
@@ -969,7 +988,7 @@ public class CashFlowEngine implements Serializable {
     private final double discountedCashFlow;
 
     /**
-     * Creates a new annual cash flow record.
+     * Creates a new annual cash flow record without royalty and production sharing.
      *
      * @param year the year
      * @param grossRevenue gross revenue (MUSD)
@@ -992,6 +1011,37 @@ public class CashFlowEngine implements Serializable {
         double capex, double opex, double depreciation, double uplift, double corporateTax, double petroleumTax,
         double totalTax, double preTaxCashFlow, double afterTaxCashFlow, double cumulativeCashFlow,
         double discountedCashFlow) {
+      this(year, grossRevenue, tariff, processingFee, netRevenue, capex, opex, depreciation, uplift, 0.0, 0.0,
+          corporateTax, petroleumTax, totalTax, preTaxCashFlow, afterTaxCashFlow, cumulativeCashFlow,
+          discountedCashFlow);
+    }
+
+    /**
+     * Creates a new annual cash flow record.
+     *
+     * @param year the year
+     * @param grossRevenue gross revenue (MUSD)
+     * @param tariff tariff costs (MUSD)
+     * @param processingFee processing and service fees (MUSD)
+     * @param netRevenue net revenue after tariff and processing fees (MUSD)
+     * @param capex capital expenditure (MUSD)
+     * @param opex operating expenditure (MUSD)
+     * @param depreciation depreciation deduction (MUSD)
+     * @param uplift uplift deduction (MUSD)
+     * @param royalty royalty (MUSD)
+     * @param stateProfitShare the state's share of profit oil (MUSD)
+     * @param corporateTax corporate tax (MUSD)
+     * @param petroleumTax petroleum tax (MUSD)
+     * @param totalTax total tax (MUSD)
+     * @param preTaxCashFlow cash flow before royalty, profit share and tax (MUSD)
+     * @param afterTaxCashFlow cash flow after royalty, profit share and tax (MUSD)
+     * @param cumulativeCashFlow cumulative cash flow (MUSD)
+     * @param discountedCashFlow discounted cash flow (MUSD)
+     */
+    public AnnualCashFlow(int year, double grossRevenue, double tariff, double processingFee, double netRevenue,
+        double capex, double opex, double depreciation, double uplift, double royalty, double stateProfitShare,
+        double corporateTax, double petroleumTax, double totalTax, double preTaxCashFlow, double afterTaxCashFlow,
+        double cumulativeCashFlow, double discountedCashFlow) {
       this.year = year;
       this.grossRevenue = grossRevenue;
       this.tariff = tariff;
@@ -1001,6 +1051,8 @@ public class CashFlowEngine implements Serializable {
       this.opex = opex;
       this.depreciation = depreciation;
       this.uplift = uplift;
+      this.royalty = royalty;
+      this.stateProfitShare = stateProfitShare;
       this.corporateTax = corporateTax;
       this.petroleumTax = petroleumTax;
       this.totalTax = totalTax;
@@ -1051,6 +1103,24 @@ public class CashFlowEngine implements Serializable {
       return uplift;
     }
 
+    /**
+     * Gets the royalty, calculated on the revenue after tariffs and fees.
+     *
+     * @return royalty in MUSD
+     */
+    public double getRoyalty() {
+      return royalty;
+    }
+
+    /**
+     * Gets the state's share of profit oil in a production sharing contract.
+     *
+     * @return the state's share in MUSD, zero for other contracts
+     */
+    public double getStateProfitShare() {
+      return stateProfitShare;
+    }
+
     public double getCorporateTax() {
       return corporateTax;
     }
@@ -1063,10 +1133,20 @@ public class CashFlowEngine implements Serializable {
       return totalTax;
     }
 
+    /**
+     * Gets the cash flow before royalty, the state's profit share and tax.
+     *
+     * @return revenue after tariffs and fees, minus operating cost and investment, in MUSD
+     */
     public double getPreTaxCashFlow() {
       return preTaxCashFlow;
     }
 
+    /**
+     * Gets the cash flow that the contractor keeps.
+     *
+     * @return cash flow after royalty, the state's profit share and tax, in MUSD
+     */
     public double getAfterTaxCashFlow() {
       return afterTaxCashFlow;
     }
@@ -1204,6 +1284,32 @@ public class CashFlowEngine implements Serializable {
     }
 
     /**
+     * Gets total royalty over project life.
+     *
+     * @return total royalty in MUSD
+     */
+    public double getTotalRoyalty() {
+      double total = 0.0;
+      for (AnnualCashFlow cf : annualCashFlows) {
+        total += cf.getRoyalty();
+      }
+      return total;
+    }
+
+    /**
+     * Gets the state's total share of profit oil over project life.
+     *
+     * @return total share in MUSD, zero when there is no production sharing
+     */
+    public double getTotalStateProfitShare() {
+      double total = 0.0;
+      for (AnnualCashFlow cf : annualCashFlows) {
+        total += cf.getStateProfitShare();
+      }
+      return total;
+    }
+
+    /**
      * Gets project duration.
      *
      * @return project duration in years
@@ -1223,6 +1329,8 @@ public class CashFlowEngine implements Serializable {
       sb.append(String.format("Project period: %d - %d (%d years)\n", firstYear, lastYear, getProjectDuration()));
       sb.append(String.format("Total CAPEX: %.1f MUSD\n", totalCapex));
       sb.append(String.format("Total Revenue: %.1f MUSD\n", getTotalRevenue()));
+      sb.append(String.format("Total Royalty: %.1f MUSD\n", getTotalRoyalty()));
+      sb.append(String.format("Total State Profit Share: %.1f MUSD\n", getTotalStateProfitShare()));
       sb.append(String.format("Total Tax: %.1f MUSD\n", getTotalTax()));
       sb.append(String.format("NPV @ %.1f%%: %.1f MUSD\n", discountRate * 100, npv));
       sb.append(String.format("IRR: %.1f%%\n", irr * 100));
@@ -1239,13 +1347,13 @@ public class CashFlowEngine implements Serializable {
      */
     public String toMarkdownTable() {
       StringBuilder sb = new StringBuilder();
-      sb.append("| Year | Revenue | CAPEX | OPEX | Tax | Cash Flow | Cumulative | DCF |\n");
-      sb.append("|------|---------|-------|------|-----|-----------|------------|-----|\n");
+      sb.append("| Year | Revenue | CAPEX | OPEX | Royalty | State Share | Tax | Cash Flow | Cumulative | DCF |\n");
+      sb.append("|------|---------|-------|------|---------|-------------|-----|-----------|------------|-----|\n");
 
       for (AnnualCashFlow cf : annualCashFlows) {
-        sb.append(String.format("| %d | %.1f | %.1f | %.1f | %.1f | %.1f | %.1f | %.1f |\n", cf.getYear(),
-            cf.getGrossRevenue(), cf.getCapex(), cf.getOpex(), cf.getTotalTax(), cf.getAfterTaxCashFlow(),
-            cf.getCumulativeCashFlow(), cf.getDiscountedCashFlow()));
+        sb.append(String.format("| %d | %.1f | %.1f | %.1f | %.1f | %.1f | %.1f | %.1f | %.1f | %.1f |\n", cf.getYear(),
+            cf.getGrossRevenue(), cf.getCapex(), cf.getOpex(), cf.getRoyalty(), cf.getStateProfitShare(),
+            cf.getTotalTax(), cf.getAfterTaxCashFlow(), cf.getCumulativeCashFlow(), cf.getDiscountedCashFlow()));
       }
 
       return sb.toString();

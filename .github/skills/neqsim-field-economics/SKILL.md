@@ -1,7 +1,7 @@
 ---
 name: neqsim-field-economics
 description: "Oil & gas field economics, NPV, IRR, cash flow, and fiscal regime modeling with NeqSim. USE WHEN: calculating project economics (NPV, IRR, payback), evaluating tax regimes (Norwegian NCS, UK, generic), building cost estimates (CAPEX/OPEX), or running Monte Carlo sensitivity analysis on economic outcomes."
-last_verified: "2026-12-24"
+last_verified: "2026-12-25"
 ---
 
 # NeqSim Field Economics Skill
@@ -186,20 +186,26 @@ about half a year of discounting) or discount outside the engine.
 ### Generic Tax Model
 
 ```java
-GenericTaxModel generic = new GenericTaxModel();
-generic.setCorporateTaxRate(0.25);
-generic.setRoyaltyRate(0.10);
-generic.setDepreciationYears(10);
+GenericTaxModel generic = new GenericTaxModel(FiscalParameters.builder("MY-FIELD")
+    .corporateTaxRate(0.25).royaltyRate(0.10)
+    .depreciation(FiscalParameters.DepreciationMethod.STRAIGHT_LINE, 10).build());
 ```
+
+`CashFlowEngine` takes royalty out of the yearly cash flow, and for production sharing
+contracts (`isPscSystem()`: BR-PSA, AO, NG, MY, ID, GY, EG) also the state's share of profit
+oil after cost recovery. Read them with `getRoyalty()` and `getStateProfitShare()`, or
+`royalty_Musd` and `stateProfitShare_Musd` in `runFieldEconomics`. Do not subtract them again.
+NeqSim 3.32.0 and older leave both out, so NPV is too high there. State participation is not
+taken out. Use `PscBidEconomics` when the split follows price or rate.
 
 ### Tax Model Registry
 
 ```java
 // List available models
-TaxModelRegistry.getAvailableModels();  // ["NO", "UK", "BR", "GENERIC"]
+TaxModelRegistry.getAvailableCountries();  // [NO, UK, US-GOM, BR, BR-PSA, ...]
 
 // Get model by country code
-TaxModel model = TaxModelRegistry.getModel("NO");
+TaxModel model = TaxModelRegistry.createModel("NO");
 ```
 
 ### Brazil Special Participation (Participação Especial, Decreto 2.705/1998 Art. 22)

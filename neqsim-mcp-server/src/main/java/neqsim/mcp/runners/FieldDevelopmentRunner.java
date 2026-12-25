@@ -1,5 +1,6 @@
 package neqsim.mcp.runners;
 
+import java.math.BigDecimal;
 import java.util.HashMap;
 import java.util.Map;
 import com.google.gson.Gson;
@@ -12,6 +13,7 @@ import neqsim.mcp.model.ResultProvenance;
 import neqsim.process.fielddevelopment.economics.CashFlowEngine;
 import neqsim.process.fielddevelopment.economics.CashFlowEngine.AnnualCashFlow;
 import neqsim.process.fielddevelopment.economics.CashFlowEngine.CashFlowResult;
+import neqsim.process.fielddevelopment.economics.FiscalParameters;
 import neqsim.process.fielddevelopment.economics.ProductionProfileGenerator;
 import neqsim.process.fielddevelopment.economics.ProductionProfileGenerator.DeclineType;
 
@@ -157,6 +159,8 @@ public class FieldDevelopmentRunner {
       data.addProperty("paybackYears", result.getPaybackYears());
       data.addProperty("totalRevenue_Musd", result.getTotalRevenue());
       data.addProperty("totalCapex_Musd", result.getTotalCapex());
+      data.addProperty("totalRoyalty_Musd", result.getTotalRoyalty());
+      data.addProperty("totalStateProfitShare_Musd", result.getTotalStateProfitShare());
       data.addProperty("totalTax_Musd", result.getTotalTax());
       data.addProperty("projectDuration_years", result.getProjectDuration());
       data.addProperty("country", country);
@@ -171,6 +175,8 @@ public class FieldDevelopmentRunner {
         row.addProperty("capex_Musd", acf.getCapex());
         row.addProperty("opex_Musd", acf.getOpex());
         row.addProperty("depreciation_Musd", acf.getDepreciation());
+        row.addProperty("royalty_Musd", acf.getRoyalty());
+        row.addProperty("stateProfitShare_Musd", acf.getStateProfitShare());
         row.addProperty("corporateTax_Musd", acf.getCorporateTax());
         row.addProperty("petroleumTax_Musd", acf.getPetroleumTax());
         row.addProperty("totalTax_Musd", acf.getTotalTax());
@@ -201,6 +207,7 @@ public class FieldDevelopmentRunner {
 
       ResultProvenance provenance = new ResultProvenance();
       provenance.setCalculationType("field development economics (NPV/IRR)");
+      describeFiscalTerms(engine.getTaxModel().getParameters(), provenance);
       provenance.setConverged(true);
       provenance.setComputationTimeMs(System.currentTimeMillis() - startTime);
       response.add("provenance", GSON.toJsonTree(provenance));
@@ -210,6 +217,40 @@ public class FieldDevelopmentRunner {
       return errorJson("ECONOMICS_ERROR", "Cash flow calculation failed: " + e.getMessage(),
           "Check CAPEX, production, and price inputs");
     }
+  }
+
+  /**
+   * Tells which of the stored royalty and production sharing terms are in the cash flow, and which are not.
+   *
+   * @param terms fiscal terms of the country
+   * @param provenance provenance of the reply, which gets the assumptions and limitations
+   */
+  private static void describeFiscalTerms(FiscalParameters terms, ResultProvenance provenance) {
+    if (terms.getRoyaltyRate() > 0.0) {
+      provenance
+          .addAssumption("Royalty of " + percent(terms.getRoyaltyRate()) + " is charged on the revenue after tariffs");
+    }
+    if (terms.isPscSystem()) {
+      provenance.addAssumption("Production sharing: costs are recovered from up to "
+          + percent(terms.getCostRecoveryLimit()) + " of the revenue after royalty, and the state takes "
+          + percent(terms.getProfitShareGovernment()) + " of the rest before tax");
+      provenance.addLimitation("Production sharing uses one cost account and fixed shares. Real contracts often have "
+          + "shares that change with price, rate or payback, so check the terms of the contract");
+    }
+    if (terms.getStateParticipation() > 0.0) {
+      provenance.addLimitation("The cash flow is for the whole license. State participation of "
+          + percent(terms.getStateParticipation()) + " is not taken out");
+    }
+  }
+
+  /**
+   * Formats a fraction as a percentage without unneeded decimals.
+   *
+   * @param fraction fraction between 0 and 1
+   * @return percentage text, for example "18.75 %"
+   */
+  private static String percent(double fraction) {
+    return BigDecimal.valueOf(fraction).movePointRight(2).stripTrailingZeros().toPlainString() + " %";
   }
 
   /**

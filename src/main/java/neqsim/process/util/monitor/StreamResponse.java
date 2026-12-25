@@ -180,21 +180,17 @@ public class StreamResponse extends BaseResponse {
         newdata.put("vapor pressure reference temperature",
             new Value(Double.toString(VAPOR_PRESSURE_TEMPERATURE_C), "C"));
         newdata.put("vapor pressure composition", new Value("overall stream", ""));
-        newdata.put("TVP method", new Value("two-phase bubble pressure", ""));
+        newdata.put("TVP method", new Value("bubble pressure, free water as a separate phase", ""));
         newdata.put("RVP method", new Value("VPCR4", ""));
         try {
-          newdata.put("TVP",
-              new Value(Double.toString(
-                  inputStream.getTVP(VAPOR_PRESSURE_TEMPERATURE_C, "C", neqsim.util.unit.Units.getSymbol("pressure"))),
-                  neqsim.util.unit.Units.getSymbol("pressure")));
+          putVaporPressure(newdata, "TVP",
+              inputStream.getTVP(VAPOR_PRESSURE_TEMPERATURE_C, "C", neqsim.util.unit.Units.getSymbol("pressure")));
         } catch (Exception ex) {
           logger.debug("TVP calculation failed: {}", ex.getMessage());
         }
         try {
-          newdata.put("RVP",
-              new Value(Double.toString(
-                  inputStream.getRVP(VAPOR_PRESSURE_TEMPERATURE_C, "C", neqsim.util.unit.Units.getSymbol("pressure"))),
-                  neqsim.util.unit.Units.getSymbol("pressure")));
+          putVaporPressure(newdata, "RVP",
+              inputStream.getRVP(VAPOR_PRESSURE_TEMPERATURE_C, "C", neqsim.util.unit.Units.getSymbol("pressure")));
           newdata.put("relative density",
               new Value(Double.toString(inputStream.getFluid().getPhase(name).getDensity("kg/m3") / 1000.0), "-"));
         } catch (Exception ex) {
@@ -263,5 +259,22 @@ public class StreamResponse extends BaseResponse {
    * print.
    */
   public void print() {
+  }
+
+  /**
+   * Adds a vapor pressure to the report. A fluid without a vapor pressure, for example a gas with a little liquid, gets
+   * a note instead of a number, so that nobody reads it as a fully stabilized liquid.
+   *
+   * @param data report entries of the oil phase
+   * @param name name of the entry, TVP or RVP
+   * @param pressure vapor pressure in the pressure unit of the report, or NaN if there is none
+   */
+  private static void putVaporPressure(HashMap<String, Value> data, String name, double pressure) {
+    if (Double.isFinite(pressure)) {
+      data.put(name, new Value(Double.toString(pressure), neqsim.util.unit.Units.getSymbol("pressure")));
+    } else {
+      data.put(name + " note", new Value(
+          "not available: the overall stream has no " + name + " at " + VAPOR_PRESSURE_TEMPERATURE_C + " C", ""));
+    }
   }
 }

@@ -217,7 +217,8 @@ public interface StreamInterface extends ProcessEquipmentInterface {
   public double TVP(double referenceTemperature, String unit);
 
   /**
-   * Calculates EOS bubble-point TVP for the supplied composition at the specified temperature.
+   * Calculates TVP for the supplied composition at the specified temperature: the pressure where the last gas
+   * disappears. A separate water phase is included when the fluid contains water.
    *
    * <p>
    * No water removal or external water-saturation correction is performed. A declared water-contact approximation on an
@@ -228,7 +229,7 @@ public interface StreamInterface extends ProcessEquipmentInterface {
    * @param referenceTemperature reference temperature within the fluid model's validity range
    * @param unit temperature unit, for example "C" or "K"
    * @param returnUnit pressure unit; use an absolute unit such as "bara" or "kPa" for reporting
-   * @return bubble-point pressure in the requested unit; the Stream implementation returns zero on flash exception
+   * @return true vapor pressure in the requested unit, or NaN if the fluid has none at this temperature
    */
   public double getTVP(double referenceTemperature, String unit, String returnUnit);
 
@@ -237,13 +238,13 @@ public interface StreamInterface extends ProcessEquipmentInterface {
    *
    * <p>
    * Despite the method name, this overload defaults to "VPCR4", not "RVP_ASTM_D6377". It uses the supplied composition
-   * without independent water-saturation addition. A positive value is not a convergence certificate or laboratory
-   * compliance result; verify the corrected volume ratio.
+   * without independent water-saturation addition. The volume ratio is checked. The value is not a laboratory
+   * compliance result.
    *
    * @param referenceTemperature reference temperature, normally 37.8 degrees Celsius
    * @param unit temperature unit, for example "C" or "K"
    * @param returnUnit pressure unit; use an absolute unit such as "bara" or "kPa" for reporting
-   * @return raw VPCR4 in the requested unit, or zero if standard evaluation throws
+   * @return raw VPCR4 in the requested unit, or NaN if the fluid has no such pressure
    * @see #getRVP(double, String, String, String)
    */
   public double getRVP(double referenceTemperature, String unit, String returnUnit);
@@ -262,7 +263,7 @@ public interface StreamInterface extends ProcessEquipmentInterface {
    * @param unit temperature unit, for example "C" or "K"
    * @param returnUnit pressure unit; use an absolute unit such as "bara" or "kPa" for reporting
    * @param rvpMethod legacy method label from Standard_ASTM_D6377.RvpMethod; use its getLabel() value
-   * @return selected result in the requested unit; check validity and convergence before interpretation
+   * @return selected result in the requested unit, or NaN if the fluid has no such pressure
    * @see neqsim.standards.oilquality.Standard_ASTM_D6377
    */
   public double getRVP(double referenceTemperature, String unit, String returnUnit, String rvpMethod);

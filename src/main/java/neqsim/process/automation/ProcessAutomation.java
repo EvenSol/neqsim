@@ -3790,8 +3790,16 @@ public class ProcessAutomation {
       std.setReferenceTemperature(referenceTemperatureC, "C");
       std.setMethodRVP("RVP_ASTM_D6377");
       std.calculate();
-      root.addProperty("rvp_bara", std.getValue("RVP", "bara"));
-      root.addProperty("tvp_bara", std.getValue("TVP", "bara"));
+      double rvp = std.getValue("RVP", "bara");
+      double tvp = std.getValue("TVP", "bara");
+      if (Double.isFinite(tvp)) {
+        root.addProperty("tvp_bara", tvp);
+      }
+      if (Double.isFinite(rvp)) {
+        root.addProperty("rvp_bara", rvp);
+      } else {
+        root.addProperty("rvpError", "The stream has no RVP at " + referenceTemperatureC + " C");
+      }
       root.addProperty("referenceTemperatureC", referenceTemperatureC);
     } catch (Exception ex) {
       root.addProperty("rvpError", ex.getMessage());

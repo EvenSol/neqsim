@@ -13,7 +13,7 @@ acceptance.
 ## Quantities and Method Boundaries
 
 The stream JSON report lists the vapor pressure basis under `properties.oil`.
-`RVP` is raw VPCR4 and `TVP` is two-phase bubble pressure, both at 37.8 C.
+`RVP` is raw VPCR4 and `TVP` is the bubble pressure with free water as a separate phase, both at 37.8 C.
 Despite the location of these fields, the calculations use the overall stream
 composition. For a liquid-product comparison, use the separated liquid stream
 and keep the EOS, mixing rule, heavy fractions, water content and pressure units
@@ -23,13 +23,13 @@ The class calculates several distinct quantities at one configured reference tem
 
 | NeqSim result | Current calculation | Interpretation |
 |---|---|---|
-| `TVP` | EOS bubble-point pressure | Thermodynamic screening value for the supplied fluid model |
-| `VPCR4` | Pressure from `TVfractionFlash(0.8)` after the bubble-point solve | Raw vapor/liquid volume ratio 4:1 result, not an 80% molar vapor fraction |
+| `TVP` | Pressure where the last gas disappears, also with free water | Thermodynamic screening value for the supplied fluid model |
+| `VPCR4` | Pressure where gas takes 80 % of the volume, checked with a flash | Raw vapor/liquid volume ratio 4:1 result, not an 80% molar vapor fraction |
 | `RVP_ASTM_D6377` | `0.834 * VPCR4` | NeqSim D6377-labelled RVP-equivalent correlation |
 | `RVP_ASTM_D323_82` | `0.752 * VPCR4 + 0.0607` with pressures in bara | NeqSim historical D323-labelled correlation |
 | `VPCR4_no_water` | VPCR4 calculation on a water-free clone (see below) | Water-free comparison, calculated lazily |
 | `RVP_ASTM_D323_73_79` | Water-free VPCR4 result | Implementation equivalence, not endorsement as a laboratory D323 procedure |
-| `RVP_ASTM_D6377_add_water_saturated` | `0.834 * (VPCR4_dry + psat_water,IF97)`, always at 37.8 °C | Declared water-saturated storage basis; NaN when the dry flash misses the V/L = 4 target |
+| `RVP_ASTM_D6377_add_water_saturated` | `0.834 * (VPCR4_dry + psat_water,IF97)`, always at 37.8 °C | Declared water-saturated storage basis; NaN when the water-free fluid has no VPCR4 |
 
 These are model outputs, not interchangeable measurements. Report the selected method, reference
 temperature, pressure unit, fluid characterization, equation of state, and mixing rule with every
@@ -43,29 +43,34 @@ flag. Use `getValue("RVP", unit)` only for the currently selected method and
 `getValue("VPCR4", unit)`; that return-parameter name is not supported by the unit-aware legacy
 getter.
 
+## How TVP and VPCR4 are found
+
+At a fixed temperature the gas share of the volume falls when the pressure rises. TVP is the
+pressure where the last gas disappears. VPCR4 is the pressure where gas takes 80 % of the volume.
+
+- **TVP:** `bubblePointPressureFlash(false)` gives the bubble point of one liquid. One flash just
+  below it checks that gas appears there. If the check fails, for example because there is free
+  water, the pressure is searched for with TP flashes.
+- **VPCR4:** the search starts at TVP and steps down until there is enough gas. The pressure
+  interval is then made smaller until the gas share is 0.8, with corrected phase volumes. The liquid
+  volume includes a separate water phase.
+- **Pure component:** gas and liquid exist together at one pressure only, so VPCR4 equals TVP.
+- **No answer:** the values are NaN and a warning is logged. This is normal for a gas. `Stream.getTVP`
+  and `Stream.getRVP` also return NaN, and the stream report shows `TVP note` and `RVP note` instead
+  of a number.
+
 ## Oil with a separate water phase
 
-The conventional `TVP` output calls `bubblePointPressureFlash(false)`, which
-treats the feed as a single liquid in equilibrium with incipient vapor. Enabling
-multiphase checks does not change that assumption. With free water, the reported
-pressure can rise artificially as more water is added.
+Free water adds its own vapor pressure to that of the oil, and the amount of water has almost no
+effect. `calculate()`, `Standard_TVP` and `Stream.getTVP` include the separate water phase. They turn
+on the multiphase check during the calculation when the fluid contains water, glycol or methanol.
+`bubblePointPressureFlash(false)` alone treats the water as dissolved in the oil, and its pressure can
+be many times too high. Do not use it for wet oil.
 
-For a wet oil, call `calculateFreeWaterTVP(lowerBara, upperBara)` at the selected
-reference temperature. First locate a narrow pressure interval with one gas
-transition. At the lower pressure expect gas, oil and aqueous phases. At the
-upper pressure expect only oil and aqueous phases. Both liquids must persist
-throughout. The method bisects this interval using fresh multiphase TP flashes
-and returns the midpoint in bara once the interval is at most 0.000001 bar wide.
-The interval width measures numerical resolution. Physical accuracy depends on
-the EOS, composition, interaction parameters and gas detection near onset.
-
-This separate screening result leaves the feed and cached results unchanged.
-It does not replace VPCR4 or the laboratory measurement. A missing bracket or
-loss of the aqueous phase raises an exception. For the SRK regression in
-`FreeWaterTvpTest`, adding 0.005, 0.010 or 0.020 mol of water to the same oil
-gives gas onset near 1.8293 bara at 37.8 °C using 1.7 to 2.0 bara. For the
-smallest water addition, the aqueous phase disappears at 1.0 bara. Using
-that lower bound would put the trial outside the free-water regime.
+`calculateFreeWaterTVP(lowerBara, upperBara)` searches between limits that you choose. It requires oil
+and water phases at both limits and one gas transition between them, and raises an exception
+otherwise. Use it to check a result. For the SRK oil in `FreeWaterTvpTest`, adding 0.005, 0.010 or
+0.020 mol of water gives gas onset near 1.8293 bara at 37.8 °C with limits of 1.7 and 2.0 bara.
 
 ## State Ownership and Model Selection
 
@@ -267,16 +272,13 @@ The implementation reproduces the IF97 verification values (Table 35 of the rele
 2. calculate VPCR4 of that clone at **37.8 °C**, the temperature at which RVP is defined. The
    value set with `setReferenceTemperature(...)` does not apply to this method, and the structured
    result always reports 37.8 °C;
-3. require exactly one gas and one oil phase with a corrected gas volume fraction of 0.8 ± 1e-4
-   (V/L = 4); otherwise the result is NaN and `RvpResult.isValid()` is false;
+3. if the water-free fluid has no VPCR4, the result is NaN and `RvpResult.isValid()` is false;
 4. return `0.834 * (VPCR4_dry + psat_water,IF97(37.8 °C))` in bara.
 
 The water term is always added, whether or not the fluid contains water: the method declares a
 water-saturated storage basis instead of letting the EOS predict the water contribution. Because
 the EOS only evaluates the hydrocarbons, the result does not depend on the amount of water in the
-fluid, nor on how well a hydrocarbon-tuned EOS represents water. The fail-closed volume check
-matters: for a binary pentane/C11 screening fluid, plain `VPCR4` returns a positive pressure at a
-gas volume fraction of about 0.83 instead of 0.8, and this method reports NaN for that case.
+fluid, nor on how well a hydrocarbon-tuned EOS represents water.
 
 The complete Java workflow above evaluates this method through
 `getRvpResult(RvpMethod.RVP_ASTM_D6377_ADD_WATER_SATURATED)`, checks
@@ -313,19 +315,15 @@ between them.
 
 ### Numerical Checks and Reporting Limits
 
-A finite positive `RvpResult` is not a convergence certificate. Check the physical volume ratio
-on the calculation fluid and require coexisting gas and liquid phases. Native `TVfractionFlash`
-uses density-initialized, volume-corrected fractions by default. A TP-flash bracketing/bisection
-cross-check must use the **same corrected volume objective**, not raw `phase.getVolume()` ratios.
-Use `initPhysicalProperties("density")` before `getCorrectedVolumeFraction(...)`; equivalently,
-phase mass divided by initialized phase density gives the physical phase volume. For a two-phase
-oil/gas result the target is a gas volume fraction of 0.8, or gas/liquid volume ratio 4.0.
-Extra liquid phases require an explicit total-liquid-volume basis. A binary pentane/TBP screening
-case can return a positive pressure while missing the 0.8 target; reject it rather than relaxing
-the volume tolerance. A high-water synthetic oil can also return oil/aqueous phases without gas
-while `isValid()` remains true. The regression tests distinguish that rejected case from three
-trace-water cases that meet the gas/liquid corrected-volume target. These are numerical checks,
-not validation of aqueous phase behavior. Repeat these checks for each model and operating case.
+A valid `RvpResult` has passed the volume check, but it is not a check of the fluid model. For your own
+check, flash the fluid at the returned pressure and temperature, call
+`initPhysicalProperties("density")`, and read `getCorrectedVolumeFraction(...)` of the gas phase. It
+is 0.8, or a gas/liquid volume ratio of 4.0 with all liquid phases counted. Do not use raw
+`phase.getVolume()` ratios, because they leave out the volume correction. For a pure component, or
+one hydrocarbon with free water, the gas share jumps at TVP and VPCR4 equals TVP.
+
+The native `TVfractionFlash` can stop before it reaches the target and still leave a pressure in the
+fluid. After calling it directly, check `isConverged()` on the operation and the volume share.
 
 The additive convention assumes ideal partial-pressure addition, pure-water activity near one
 and sufficient water/contact to establish saturation in storage. Salts and glycols change water

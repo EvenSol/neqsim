@@ -33,7 +33,8 @@ public class SeparatorResponseTest {
     JsonObject oil = JsonParser.parseString(liquid.toJson()).getAsJsonObject().getAsJsonObject("properties")
         .getAsJsonObject("oil");
     assertEquals("VPCR4", oil.getAsJsonObject("RVP method").get("value").getAsString());
-    assertEquals("two-phase bubble pressure", oil.getAsJsonObject("TVP method").get("value").getAsString());
+    assertEquals("bubble pressure, free water as a separate phase",
+        oil.getAsJsonObject("TVP method").get("value").getAsString());
     assertEquals("overall stream", oil.getAsJsonObject("vapor pressure composition").get("value").getAsString());
     JsonObject reference = oil.getAsJsonObject("vapor pressure reference temperature");
     assertEquals(37.8, reference.get("value").getAsDouble(), 1e-9);

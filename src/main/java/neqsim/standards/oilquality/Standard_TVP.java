@@ -83,10 +83,10 @@ public class Standard_TVP extends neqsim.standards.Standard {
       SystemInterface fluid = thermoSystem.clone();
       fluid.setTemperature(referenceTemperature, referenceTemperatureUnit);
       thermoOps = new ThermodynamicOperations(fluid);
-      thermoOps.bubblePointPressureFlash(false);
-      tvp = fluid.getPressure();
+      tvp = new VaporPressureSolver(fluid, fluid.getTemperature()).solveTrueVaporPressure();
     } catch (Exception ex) {
-      logger.error("TVP bubble-point calculation failed: {}", ex.getMessage());
+      logger.warn("True vapor pressure at {} {} was not found: {}", referenceTemperature, referenceTemperatureUnit,
+          ex.getMessage());
       tvp = Double.NaN;
     }
   }

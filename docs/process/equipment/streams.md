@@ -473,6 +473,9 @@ double rvp = stream.getRVP(37.8, "C", "psia");
 double rvpMethod = stream.getRVP(37.8, "C", "psia", "VPCR4");
 ```
 
+The methods return NaN when the fluid has no vapor pressure at the temperature, for example a gas.
+Free water is included as a separate phase.
+
 ---
 
 ## Virtual Streams

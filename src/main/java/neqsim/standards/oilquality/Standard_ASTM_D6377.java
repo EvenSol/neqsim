@@ -2,13 +2,11 @@ package neqsim.standards.oilquality;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import neqsim.thermo.ThermodynamicConstantsInterface;
 import neqsim.thermo.system.SystemInterface;
 import neqsim.thermo.system.SystemSrkEos;
 import neqsim.thermo.util.steam.Iapws_if97;
 import neqsim.thermodynamicoperations.ThermodynamicOperations;
 import neqsim.util.ExcludeFromJacocoGeneratedReport;
-import neqsim.util.exception.IsNaNException;
 
 /**
  * EOS screening of VPCR4, correlated RVP-equivalent values and bubble-point TVP.
@@ -23,9 +21,8 @@ import neqsim.util.exception.IsNaNException;
  * {@link #calculate()} mutates the supplied fluid state. A clone protects temperature, pressure and composition during
  * this workflow, but BIP arrays can be shared across clones: do not mutate model parameters through a clone. The
  * water-free variants remove water only when it is the last component and otherwise keep it as a 1e-15 trace, to
- * preserve component indices across supported fluid models. A finite positive {@link RvpResult} alone does not certify
- * convergence to the corrected volume-ratio target, except for {@link RvpMethod#RVP_ASTM_D6377_ADD_WATER_SATURATED},
- * which checks it.
+ * preserve component indices across supported fluid models. Every value is checked against the volume ratio before it
+ * is returned, and is NaN when the fluid has no such pressure.
  *
  * <p>
  * For a declared water-contact storage basis, {@link RvpMethod#RVP_ASTM_D6377_ADD_WATER_SATURATED} returns
@@ -46,19 +43,19 @@ public class Standard_ASTM_D6377 extends neqsim.standards.Standard {
   static Logger logger = LogManager.getLogger(Standard_ASTM_D6377.class);
 
   String unit = "bara";
-  double RVP = 1.0;
-  double TVP = 1.0;
+  double RVP = Double.NaN;
+  double TVP = Double.NaN;
   double referenceTemperature = 37.8;
   String referenceTemperatureUnit = "C";
   String methodRVP = "VPCR4"; // RVP_ASTM_D6377 // RVP_ASTM_D323_73_79
   // RVP_ASTM_D323_82 // VPCR4_no_water // VPCR4
 
-  private double VPCR4_no_water = 0.0;
-  private double VPCR4 = 0.0;
-  private double RVP_ASTM_D6377 = 0.0;
-  private double RVP_ASTM_D323_73_79 = 0.0;
-  private double RVP_ASTM_D323_82 = 0.0;
-  private double RVP_ASTM_D6377_add_water_saturated = 0.0;
+  private double VPCR4_no_water = Double.NaN;
+  private double VPCR4 = Double.NaN;
+  private double RVP_ASTM_D6377 = Double.NaN;
+  private double RVP_ASTM_D323_73_79 = Double.NaN;
+  private double RVP_ASTM_D323_82 = Double.NaN;
+  private double RVP_ASTM_D6377_add_water_saturated = Double.NaN;
 
   /** Reference temperature at which RVP and RVPE are defined (100 F) [C]. */
   private static final double RVP_REFERENCE_TEMPERATURE_C = 37.8;
@@ -81,11 +78,8 @@ public class Standard_ASTM_D6377 extends neqsim.standards.Standard {
   /** Upper temperature limit (critical point) of the IAPWS-IF97 Region 4 saturation equation [K]. */
   private static final double IF97_SATURATION_MAX_TEMPERATURE_K = 647.096;
 
-  /**
-   * Accepted absolute deviation of the corrected gas volume fraction from the 0.8 target (V/L = 4) before a dry VPCR4
-   * is used for the water-saturated result [-].
-   */
-  private static final double VOLUME_FRACTION_TOLERANCE = 1.0e-4;
+  /** Gas share of the volume when there are four volumes of gas for each volume of liquid [-]. */
+  private static final double VPCR4_GAS_VOLUME_FRACTION = 0.8;
 
   /**
    * True once the water-free variants ({@code VPCR4_no_water} and {@code RVP_ASTM_D323_73_79}) have been evaluated for
@@ -121,7 +115,7 @@ public class Standard_ASTM_D6377 extends neqsim.standards.Standard {
     /**
      * D6377-labelled RVPE on an assumed water-saturated basis, always at 37.8 C: 0.834 times the sum of dry VPCR4 and
      * the IAPWS-IF97 pure-water saturation pressure. The water term is added whether or not the fluid contains water.
-     * NaN (invalid) when the dry flash does not reach a gas/oil state with vapor/liquid volume ratio 4.
+     * NaN (invalid) when the water-free fluid has no VPCR4.
      */
     RVP_ASTM_D6377_ADD_WATER_SATURATED("RVP_ASTM_D6377_add_water_saturated");
 
@@ -460,42 +454,34 @@ public class Standard_ASTM_D6377 extends neqsim.standards.Standard {
   }
 
   /**
-   * Calculate the conventional vapor-pressure outputs. The TVP returned by {@code getValue("TVP", "bara")} uses a
-   * two-phase bubble-pressure flash even with multiphase checking enabled. When free water is present, use
-   * {@link #calculateFreeWaterTVP(double, double)} separately to locate three-phase gas onset.
+   * Calculates TVP and the values based on VPCR4 at the reference temperature.
+   *
+   * <p>
+   * TVP is the pressure where the last gas disappears, also when there is a separate water phase. VPCR4 is the pressure
+   * where gas takes 80 % of the volume. Both are checked with flashes, see {@link VaporPressureSolver}. When the fluid
+   * has no such pressure, for example a gas, the values are NaN and a warning is logged.
+   * </p>
    */
   @Override
   public void calculate() {
     noWaterVariantsCalculated = false;
-    VPCR4_no_water = 0.0;
-    RVP_ASTM_D323_73_79 = 0.0;
+    VPCR4_no_water = Double.NaN;
+    RVP_ASTM_D323_73_79 = Double.NaN;
     addWaterSaturatedCalculated = false;
-    RVP_ASTM_D6377_add_water_saturated = 0.0;
-    this.thermoSystem.setTemperature(referenceTemperature, "C");
-    this.thermoSystem.setPressure(ThermodynamicConstantsInterface.referencePressure);
+    RVP_ASTM_D6377_add_water_saturated = Double.NaN;
+    TVP = Double.NaN;
+    VPCR4 = Double.NaN;
     this.thermoOps = new ThermodynamicOperations(thermoSystem);
     try {
-      this.thermoOps.bubblePointPressureFlash(false);
-    } catch (IsNaNException ex) {
-      logger.error(ex.getMessage(), ex);
-      return;
-    }
-
-    TVP = this.thermoSystem.getPressure();
-
-    this.thermoSystem.setPressure(TVP * 0.9);
-    try {
-      // ASTM D323 -08 method is used for this property calculation. It is defined at
-      // the pressure
-      // at 100°F (37.8°C) at which 80% of the stream by volume is vapor at 100°F. In
-      this.thermoOps.TVfractionFlash(0.8);
+      VaporPressureSolver solver = new VaporPressureSolver(thermoSystem, referenceTemperature + 273.15);
+      TVP = solver.solveTrueVaporPressure();
+      VPCR4 = solver.solvePressureAtGasVolumeFraction(VPCR4_GAS_VOLUME_FRACTION);
     } catch (Exception ex) {
-      logger.debug("not able to find RVP: {}", ex.getMessage());
+      logger.warn("Vapor pressure at {} C was not found: {}", referenceTemperature, ex.getMessage());
     }
-
-    VPCR4 = this.thermoSystem.getPressure();
-    RVP_ASTM_D6377 = 0.834 * VPCR4;
-    RVP_ASTM_D323_82 = (0.752 * (100.0 * this.thermoSystem.getPressure()) + 6.07) / 100.0;
+    // NaN in VPCR4 gives NaN in the correlated values too.
+    RVP_ASTM_D6377 = RVPE_D6377_FACTOR * VPCR4;
+    RVP_ASTM_D323_82 = (0.752 * (100.0 * VPCR4) + 6.07) / 100.0;
   }
 
   /**
@@ -518,7 +504,7 @@ public class Standard_ASTM_D6377 extends neqsim.standards.Standard {
       VPCR4_no_water = calculateVpcr4(fluid1, referenceTemperature);
       RVP_ASTM_D323_73_79 = VPCR4_no_water;
     } catch (Exception ex) {
-      logger.debug("RVP calculation without water failed: {}", ex.getMessage());
+      logger.warn("Water-free vapor pressure was not found: {}", ex.getMessage());
       VPCR4_no_water = Double.NaN;
       RVP_ASTM_D323_73_79 = Double.NaN;
     }
@@ -530,9 +516,8 @@ public class Standard_ASTM_D6377 extends neqsim.standards.Standard {
    * <p>
    * {@code RVPE = 0.834 * (VPCR4_dry(37.8 C) + psat_water,IF97(37.8 C))} in bara. The EOS only evaluates the water-free
    * hydrocarbon fluid; the water contribution is the IAPWS-IF97 pure-water saturation pressure, added whether or not
-   * the fluid contains water (assumed water-saturated storage). The result is NaN when the dry flash fails, does not
-   * end with exactly one gas and one oil phase, or misses the corrected gas volume fraction of 0.8 (V/L = 4) by more
-   * than {@value #VOLUME_FRACTION_TOLERANCE}. The user-set reference temperature is ignored: RVP is defined at 37.8 C.
+   * the fluid contains water (assumed water-saturated storage). The result is NaN when the dry VPCR4 is not found. The
+   * user-set reference temperature is ignored: RVP is defined at 37.8 C.
    * </p>
    */
   private void calculateAddWaterSaturated() {
@@ -544,11 +529,6 @@ public class Standard_ASTM_D6377 extends neqsim.standards.Standard {
     try {
       SystemInterface dryFluid = createWaterFreeFluid(this.thermoSystem);
       double vpcr4DryBara = calculateVpcr4(dryFluid, RVP_REFERENCE_TEMPERATURE_C);
-      if (!isFiniteVolumeRatioFourResult(dryFluid, vpcr4DryBara)) {
-        logger.warn("Dry VPCR4 flash did not reach a two-phase gas/oil state with gas volume fraction 0.8; "
-            + "RVP_ASTM_D6377_add_water_saturated is set to NaN");
-        return;
-      }
       double waterPsatBara = getWaterSaturationPressure(RVP_REFERENCE_TEMPERATURE_C + 273.15);
       RVP_ASTM_D6377_add_water_saturated = RVPE_D6377_FACTOR * (vpcr4DryBara + waterPsatBara);
     } catch (Exception ex) {
@@ -590,41 +570,17 @@ public class Standard_ASTM_D6377 extends neqsim.standards.Standard {
   }
 
   /**
-   * Calculates VPCR4 (vapor/liquid volume ratio 4:1) of a fluid with the same flash sequence as {@link #calculate()}.
+   * Calculates VPCR4 (vapor/liquid volume ratio 4:1) of a fluid in the same way as {@link #calculate()}.
    *
    * @param fluid fluid to flash; its state is modified
    * @param temperatureC flash temperature in degrees Celsius
    * @return VPCR4 in bara
-   * @throws Exception if the bubble-point or volume-fraction flash fails
+   * @throws IllegalStateException if the fluid has no such pressure or it cannot be found
    */
-  private static double calculateVpcr4(SystemInterface fluid, double temperatureC) throws Exception {
-    fluid.setTemperature(temperatureC, "C");
-    fluid.setPressure(ThermodynamicConstantsInterface.referencePressure);
+  private static double calculateVpcr4(SystemInterface fluid, double temperatureC) {
     fluid.init(0);
-    ThermodynamicOperations ops = new ThermodynamicOperations(fluid);
-    ops.bubblePointPressureFlash(false);
-    fluid.setPressure(fluid.getPressure() * 0.9);
-    ops.TVfractionFlash(0.8);
-    return fluid.getPressure();
-  }
-
-  /**
-   * Checks that a VPCR4 flash ended in one gas and one oil phase at a corrected gas volume fraction of 0.8.
-   *
-   * @param fluid flashed fluid
-   * @param vpcr4Bara VPCR4 returned by the flash in bara
-   * @return true if the result is finite, positive and meets the V/L = 4 target within tolerance
-   */
-  private static boolean isFiniteVolumeRatioFourResult(SystemInterface fluid, double vpcr4Bara) {
-    if (Double.isNaN(vpcr4Bara) || Double.isInfinite(vpcr4Bara) || vpcr4Bara <= 0.0) {
-      return false;
-    }
-    if (fluid.getNumberOfPhases() != 2 || !fluid.hasPhaseType("gas") || !fluid.hasPhaseType("oil")) {
-      return false;
-    }
-    fluid.initPhysicalProperties("density");
-    double gasVolumeFraction = fluid.getPhase("gas").getCorrectedVolume() / fluid.getCorrectedVolume();
-    return Math.abs(gasVolumeFraction - 0.8) <= VOLUME_FRACTION_TOLERANCE;
+    return new VaporPressureSolver(fluid, temperatureC + 273.15)
+        .solvePressureAtGasVolumeFraction(VPCR4_GAS_VOLUME_FRACTION);
   }
 
   /**

@@ -25,7 +25,7 @@ import neqsim.thermo.system.SystemSrkEos;
  */
 class RvpAddWaterSaturatedTest extends NeqSimTest {
   /** Dry VPCR4 of {@link #createOil(double, boolean)} at 37.8 C [bara] (regression baseline, SRK). */
-  private static final double DRY_VPCR4_BARA = 1.601125442508;
+  private static final double DRY_VPCR4_BARA = 1.601124143545;
 
   /** IAPWS-IF97 Region 4 water saturation pressure at 310.95 K (37.8 C) [bara]. */
   private static final double WATER_PSAT_378_BARA = 0.0656094352187;
@@ -60,7 +60,7 @@ class RvpAddWaterSaturatedTest extends NeqSimTest {
     assertEquals(DRY_VPCR4_BARA, vpcr4, 1.0e-9);
     assertTrue(result.isValid());
     assertEquals(0.834 * (vpcr4 + WATER_PSAT_378_BARA), result.getValue(), 1.0e-9);
-    assertEquals(1.390056888024, result.getValue(), 1.0e-9);
+    assertEquals(1.390055804689, result.getValue(), 1.0e-9);
     // Not dry RVPE plus the full water pressure.
     assertNotEquals(0.834 * vpcr4 + WATER_PSAT_378_BARA, result.getValue(), 1.0e-3);
   }
@@ -149,9 +149,9 @@ class RvpAddWaterSaturatedTest extends NeqSimTest {
     assertEquals(expected, stream.getRVP(20.0, "C", "bara", "RVP_ASTM_D6377_add_water_saturated"), 1.0e-9);
   }
 
-  /** A dry flash that returns a pressure but misses the V/L = 4 target is reported as invalid, not as a number. */
+  /** The volume ratio is reached for an oil where the earlier search stopped at a gas volume fraction of 0.83. */
   @Test
-  void missedVolumeRatioTargetIsInvalid() {
+  void wideBinaryReachesVolumeRatio() {
     SystemInterface binary = new SystemSrkEos(293.15, 5.0);
     binary.addComponent("n-pentane", 0.2);
     binary.addTBPfraction("C11", 0.8, 0.145, 0.82);
@@ -159,10 +159,21 @@ class RvpAddWaterSaturatedTest extends NeqSimTest {
     binary.init(0);
     Standard_ASTM_D6377 standard = new Standard_ASTM_D6377(binary);
     standard.calculate();
-    // The plain VPCR4 flash returns a positive pressure at a gas volume fraction of about 0.83, not 0.8.
     assertTrue(standard.getRvpResult(RvpMethod.VPCR4).isValid());
     binary.initPhysicalProperties("density");
-    assertEquals(0.826, binary.getPhase("gas").getCorrectedVolume() / binary.getCorrectedVolume(), 1.0e-3);
+    assertEquals(0.8, binary.getPhase("gas").getCorrectedVolume() / binary.getCorrectedVolume(), 1.0e-6);
+    assertTrue(standard.getRvpResult(RvpMethod.RVP_ASTM_D6377_ADD_WATER_SATURATED).isValid());
+  }
+
+  /** A fluid without a vapor pressure is reported as invalid, not as the water term alone. */
+  @Test
+  void gasIsInvalid() {
+    SystemInterface gas = new SystemSrkEos(293.15, 5.0);
+    gas.addComponent("methane", 1.0);
+    gas.addComponent("ethane", 0.1);
+    gas.setMixingRule(2);
+    Standard_ASTM_D6377 standard = new Standard_ASTM_D6377(gas);
+    standard.calculate();
     RvpResult result = standard.getRvpResult(RvpMethod.RVP_ASTM_D6377_ADD_WATER_SATURATED);
     assertTrue(Double.isNaN(result.getValue()));
     assertFalse(result.isValid());

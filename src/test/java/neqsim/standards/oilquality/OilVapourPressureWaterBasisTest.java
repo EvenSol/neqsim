@@ -116,10 +116,9 @@ class OilVapourPressureWaterBasisTest extends NeqSimTest {
         1.0e-6);
     assertNotEquals(wetStandard.getRvpResult().getValue(), dryStandard.getRvpResult().getValue(), 1.0e-6);
     wetWorking.initPhysicalProperties("density");
-    // At 10 mol% water this fixture returns oil/aqueous, not a valid gas/liquid VPCR4 state.
-    // Keep this rejection visible: a positive structured result is not a convergence certificate.
-    assertFalse(wetWorking.hasPhaseType("gas"));
-    assertNotEquals(0.8, wetWorking.getCorrectedVolumeFraction(0), 1.0e-6);
+    // At 10 mol% water there is gas, oil and a separate water phase, and gas has 80 % of the total volume.
+    assertTrue(wetWorking.hasPhaseType("gas") && wetWorking.hasPhaseType("aqueous"));
+    assertEquals(0.8, wetWorking.getCorrectedVolumeFraction(0), 1.0e-6);
     dry.initPhysicalProperties("density");
     assertTrue(dry.hasPhaseType("gas") && dry.hasPhaseType("oil"));
     assertEquals(0.8, dry.getCorrectedVolumeFraction(0), 1.0e-6);
@@ -155,7 +154,8 @@ class OilVapourPressureWaterBasisTest extends NeqSimTest {
       assertTrue(oil.hasPhaseType("gas") && oil.hasPhaseType("oil"));
       oil.initPhysicalProperties("density");
       assertEquals(0.8, oil.getCorrectedVolumeFraction(0), 1.0e-6);
-      assertEquals(4.0, oil.getCorrectedVolumeFraction(0) / oil.getCorrectedVolumeFraction(1), 3.0e-5);
+      // The liquid volume includes the separate water phase that the last case has.
+      assertEquals(4.0, oil.getCorrectedVolumeFraction(0) / (1.0 - oil.getCorrectedVolumeFraction(0)), 3.0e-5);
     }
   }
 

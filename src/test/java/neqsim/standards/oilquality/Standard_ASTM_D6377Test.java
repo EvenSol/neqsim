@@ -65,13 +65,13 @@ public class Standard_ASTM_D6377Test {
     standard.setMethodRVP("VPCR4");
     standard.setReferenceTemperature(37.8, "C");
     standard.calculate();
-    Assertions.assertEquals(0.25830597077793843, standard.getValue("RVP", "bara"), 1e-3);
+    Assertions.assertEquals(0.2562135101, standard.getValue("RVP", "bara"), 1e-3);
     Assertions.assertEquals(0.261765909821, standard.getValue("TVP", "bara"), 1e-3);
 
     standard.setMethodRVP("RVP_ASTM_D6377");
     standard.setReferenceTemperature(37.8, "C");
     standard.calculate();
-    Assertions.assertEquals(0.2154271776, standard.getValue("RVP", "bara"), 1e-3);
+    Assertions.assertEquals(0.2136820674, standard.getValue("RVP", "bara"), 1e-3);
     Assertions.assertEquals(0.2617659098, standard.getValue("TVP", "bara"), 1e-3);
   }
 

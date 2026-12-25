@@ -24,6 +24,7 @@ import neqsim.process.util.report.ReportConfig;
 import neqsim.process.util.report.ReportConfig.DetailLevel;
 import neqsim.standards.gasquality.Standard_ISO6976;
 import neqsim.standards.oilquality.Standard_ASTM_D6377;
+import neqsim.standards.oilquality.Standard_TVP;
 import neqsim.thermo.component.ComponentInterface;
 import neqsim.thermo.component.attractiveeosterm.AttractiveTermInterface;
 import neqsim.thermo.mixingrule.EosMixingRulesInterface;
@@ -1214,36 +1215,22 @@ public class Stream extends ProcessEquipmentBaseClass
   /** {@inheritDoc} */
   @Override
   public double TVP(double temperature, String unit) {
-    SystemInterface localSyst = getFluid().clone();
-    localSyst.setTemperature(temperature, unit);
-    ThermodynamicOperations ops = new ThermodynamicOperations(localSyst);
-    try {
-      ops.bubblePointPressureFlash(false);
-    } catch (Exception ex) {
-      logger.error(ex.getMessage(), ex);
-      return 0.0;
-    }
-    return localSyst.getPressure();
+    return getTVP(temperature, unit, "bara");
   }
 
   /**
    * {@inheritDoc}
    *
    * <p>
-   * Runs the bubble-point calculation on a state clone; no water-basis conversion is applied.
+   * Runs {@link Standard_TVP}, which works on a clone of the fluid. A separate water phase is included; no water-basis
+   * conversion is applied.
    */
   @Override
   public double getTVP(double referenceTemperature, String unit, String returnUnit) {
-    SystemInterface localSyst = getFluid().clone();
-    localSyst.setTemperature(referenceTemperature, unit);
-    ThermodynamicOperations ops = new ThermodynamicOperations(localSyst);
-    try {
-      ops.bubblePointPressureFlash(false);
-    } catch (Exception ex) {
-      logger.error(ex.getMessage(), ex);
-      return 0.0;
-    }
-    return localSyst.getPressure(returnUnit);
+    Standard_TVP standard = new Standard_TVP(getFluid());
+    standard.setReferenceTemperature(referenceTemperature, unit);
+    standard.calculate();
+    return standard.getValue("TVP", returnUnit);
   }
 
   /**
@@ -1300,7 +1287,7 @@ public class Stream extends ProcessEquipmentBaseClass
   public double getRVP(double referenceTemperature, String unit, String returnUnit) {
     Standard_ASTM_D6377 standard = getVapourPressureStandard(referenceTemperature, unit);
     if (standard == null) {
-      return 0.0;
+      return Double.NaN;
     }
     standard.setMethodRVP(Standard_ASTM_D6377.RvpMethod.VPCR4);
     return standard.getValue("RVP", returnUnit);
@@ -1316,7 +1303,7 @@ public class Stream extends ProcessEquipmentBaseClass
   public double getRVP(double referenceTemperature, String unit, String returnUnit, String rvpMethod) {
     Standard_ASTM_D6377 standard = getVapourPressureStandard(referenceTemperature, unit);
     if (standard == null) {
-      return 0.0;
+      return Double.NaN;
     }
     standard.setMethodRVP(rvpMethod);
     return standard.getValue("RVP", returnUnit);

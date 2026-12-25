@@ -2,7 +2,7 @@
 name: neqsim-agentic-process-optimization
 version: "1.0.0"
 description: "Agentic closed-loop optimization of large multi-area NeqSim ProcessModel plants with convergence gating and equipment introspection. USE WHEN: an agent must optimize a live full-plant flowsheet (setpoints, compressor pressures, heater temperatures, routing fractions) across years/scenarios with surge/RVP/spec constraints and per-trial feasibility gating. Covers getAdjustableParameters, runUntilConverged, RunStatus, getOperatingPoint surge margins, RVP, copy() sweeps."
-last_verified: "2026-12-22"
+last_verified: "2026-12-25"
 requires:
   java_packages:
     - neqsim.process.automation
@@ -263,8 +263,9 @@ Rules of thumb:
 ```python
 D6377 = jneqsim.standards.oilquality.Standard_ASTM_D6377
 def export_oil_rvp_bara(stream, ref_T_C=37.8):
-    std = D6377(stream.getFluid())
-    std.setReferenceTemperature(ref_T_C, "C")      # if available on the build
+    std = D6377(stream.getFluid().clone())         # calculate() changes the fluid
+    std.setReferenceTemperature(ref_T_C, "C")
+    std.calculate()                                # values are NaN before this, and for a gas
     res = std.getRvpResult(D6377.RvpMethod.RVP_ASTM_D6377)
     r = json.loads(str(res.toJson()))              # str() — jpype String; {value, unit, method, referenceTemperatureC, valid}
     return r["value"], r["valid"]

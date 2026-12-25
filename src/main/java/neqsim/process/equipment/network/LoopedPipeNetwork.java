@@ -8703,6 +8703,9 @@ public class LoopedPipeNetwork extends ProcessEquipmentBaseClass {
         standard.calculate();
         double rvp = standard.getValue("RVP"); // bara (default VPCR4 method)
         double vpcr4 = standard.getValue("TVP"); // TVP from the ASTM standard = VPCR4 base
+        if (!Double.isFinite(rvp)) {
+          throw new IllegalStateException("The fluid has no RVP at 37.8 C");
+        }
 
         nodeOilQuality.put(nodeName, new double[] {tvp, rvp, vpcr4});
       } catch (Exception ex) {

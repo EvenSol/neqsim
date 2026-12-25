@@ -1,7 +1,7 @@
 ---
 name: neqsim-unisim-reader
 description: "Reads Honeywell UniSim Design / Aspen HYSYS .usc files via COM and converts them to NeqSim ProcessSystem / ProcessModule models, and writes NeqSim JSON back to .usc. USE WHEN: a user has UniSim/HYSYS files to recreate or compare in NeqSim. Covers own-process COM sessions (copy, pop-up watchdog, time limit), COM navigation, column connectivity, component mapping, E300 fluid transfer, operation handlers, sub-flowsheets, batch regression and result verification."
-last_verified: "2026-12-05"
+last_verified: "2026-12-25"
 ---
 
 # UniSim Design / HYSYS → NeqSim Conversion Skill
@@ -434,8 +434,8 @@ directly. Free water only adds its own saturation pressure (~0.04 bara at 30 °C
 > **NeqSim comparison gotcha:** `bubblePointPressureFlash` is not three-phase aware.
 > With free water in the feed it returns a grossly inflated TVP (measured 5–6.5 bara
 > instead of 2.2) because water is treated as dissolved in the oil, and
-> `getPhase("oil")` then returns the aqueous phase. Strip water first, or use
-> `Standard_ASTM_D6377`'s `VPCR4_no_water` / `RVP_ASTM_D323_73_79` variants.
+> `getPhase("oil")` then returns the aqueous phase. Use `stream.getTVP(...)` or
+> `Standard_TVP`, which include the separate water phase, or strip water first.
 >
 > A TVP/RVP ratio far above ~1.3 is usually **physical**, not an error: a bubble
 > point is hypersensitive to trace dissolved light ends (N2/C1/CO2) while the

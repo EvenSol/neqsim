@@ -528,37 +528,57 @@ Map<String, Double> breakdown = decom.getCostBreakdown();
 
 ## Monte Carlo Uncertainty Analysis
 
-The framework supports probabilistic analysis across all lifecycle phases:
+`MonteCarloRunner` finds the spread in net present value (NPV) when prices, cost and production are
+uncertain. Each trial draws one value for each uncertain input and calculates the cash flow on a copy
+of the project, so the `CashFlowEngine` you pass in is not changed.
 
 ```java
-MonteCarloRunner mc = new MonteCarloRunner(1000);
+// UK project: 500 MUSD in 2026 and falling oil production from 2027 to 2034
+CashFlowEngine engine = new CashFlowEngine("UK");
+engine.setCapex(500.0, 2026);
+engine.setOpexPercentOfCapex(0.0);
+engine.setFixedOpexPerYear(20.0);
+engine.setOilPrice(75.0);
+for (int i = 0; i < 8; i++) {
+    engine.addAnnualProduction(2027 + i, 3.0e6 * Math.pow(0.86, i), 0.0, 0.0);
+}
 
-// Define uncertain parameters
-mc.addParameter("oilPrice", Distribution.triangular(50.0, 75.0, 120.0));
-mc.addParameter("recoveryFactor", Distribution.normal(0.45, 0.05));
-mc.addParameter("capexMultiplier", Distribution.lognormal(1.0, 0.15));
-mc.addParameter("opexMultiplier", Distribution.triangular(0.9, 1.0, 1.3));
-mc.addParameter("firstOilDelay", Distribution.discrete(0, 0.7, 6, 0.2, 12, 0.1));
+MonteCarloRunner mc = new MonteCarloRunner(engine, 42); // the seed makes the run repeatable
+mc.addTriangular("oilPrice", 60.0, 75.0, 95.0);
+mc.addTriangular("capex", 400.0, 500.0, 650.0);
+mc.addTriangular("productionFactor", 0.8, 1.0, 1.2);
+mc.setDiscountRate(0.08);
+mc.setIterations(1000);
+boolean solved = mc.run(); // false when 10 % or more of the trials have no result
 
-// Define model function
-mc.setModel((params) -> {
-    FieldConcept concept = createConcept(params);
-    ConceptEvaluator evaluator = new ConceptEvaluator();
-    return evaluator.evaluate(concept);
-});
-
-// Run simulation
-MonteCarloResults results = mc.run();
-
-// Statistical analysis
-System.out.println("NPV P10: " + results.getPercentile("npv", 10));
-System.out.println("NPV P50: " + results.getPercentile("npv", 50));
-System.out.println("NPV P90: " + results.getPercentile("npv", 90));
-System.out.println("Probability NPV > 0: " + results.probabilityAbove("npv", 0.0));
-
-// Sensitivity (tornado) analysis
-Map<String, Double> sensitivities = results.computeSensitivities("npv");
+double p10 = mc.getPercentile("npv", 10); // low case
+double p50 = mc.getPercentile("npv", 50);
+double p90 = mc.getPercentile("npv", 90); // high case
+double probabilityOfProfit = mc.getProbabilityPositiveNpv();
+String report = mc.generateReport();
 ```
+
+For this example the base case is 77 MUSD. P10, P50 and P90 are -5, 76 and 166 MUSD, and the project
+earns money in 88.5 % of the trials.
+
+| Name | Unit | Used as |
+|------|------|---------|
+| `oilPrice` | USD/bbl | oil price in all years |
+| `gasPrice` | USD/Sm3 | gas price in all years |
+| `capex` | MUSD in total | the yearly investment is scaled to this total, the years stay the same |
+| `opex` | fraction of capex per year | yearly operating cost, 0.04 for 4 % |
+| `fixedOpexPerYear` | MUSD per year | fixed operating cost |
+| `productionFactor` | factor | multiplies oil, gas and NGL production in every year |
+
+Upper and lower case, spaces, `_` and `-` do not matter. Any other name gives an error with the list of
+allowed names. The distributions are triangular, uniform, normal, lognormal and fixed. The inputs are
+drawn independently of each other.
+
+A trial with a negative cost or production, from the tail of a normal distribution, has no result. It is
+left out of the percentiles and counted in the report. Use a triangular or lognormal distribution to
+avoid this.
+
+For the effect of one input at a time (a tornado chart), use `SensitivityAnalyzer.tornadoAnalysis`.
 
 ---
 

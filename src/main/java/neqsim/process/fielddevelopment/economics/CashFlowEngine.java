@@ -972,6 +972,10 @@ public class CashFlowEngine implements Serializable {
       copy.setDepreciationYears(norwegian.getDepreciationYears());
       return copy;
     }
+    if (source.getClass() == GenericTaxModel.class) {
+      // Keep the terms of this model. The registry can have other terms, or none, for the same country code.
+      return new GenericTaxModel(((GenericTaxModel) source).getParameters());
+    }
     return TaxModelRegistry.createModel(source.getCountryCode());
   }
 

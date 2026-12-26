@@ -271,17 +271,24 @@ Map<String, double[]> tornado = sensitivity.runTornado();
 ### Monte Carlo
 
 ```java
-MonteCarloRunner mc = new MonteCarloRunner(engine);
-mc.addTriangularInput("oilPrice", 50.0, 70.0, 90.0);
-mc.addTriangularInput("capex", 4000.0, 5000.0, 7000.0);
-mc.addTriangularInput("recoveryFactor", 0.45, 0.55, 0.65);
+// The seed gives the same random numbers each time. The engine is not changed by the run.
+MonteCarloRunner mc = new MonteCarloRunner(engine, 42);
+mc.addTriangular("oilPrice", 50.0, 70.0, 90.0);         // USD/bbl
+mc.addTriangular("capex", 4000.0, 5000.0, 7000.0);      // MUSD in total, the yearly schedule is scaled
+mc.addTriangular("productionFactor", 0.8, 1.0, 1.2);    // factor on oil, gas and NGL in every year
+mc.setIterations(1000);
+boolean solved = mc.run();                              // false when 10 % or more of the trials failed
 
-MonteCarloResult result = mc.run(1000);
-double p10 = result.getPercentile(10);
-double p50 = result.getPercentile(50);
-double p90 = result.getPercentile(90);
-double probNegative = result.getProbabilityBelow(0.0);
+double p10 = mc.getPercentile("npv", 10);               // P10 is the low case
+double p50 = mc.getPercentile("npv", 50);
+double p90 = mc.getPercentile("npv", 90);
+double probabilityOfLoss = 1.0 - mc.getProbabilityPositiveNpv();
 ```
+
+Allowed names: `oilPrice`, `gasPrice`, `capex`, `opex` (fraction of capex per year, 0.04 for 4 %),
+`fixedOpexPerYear` (MUSD per year) and `productionFactor`. Any other name, such as `recoveryFactor`,
+gives an error. Express uncertain recovery as a `productionFactor`. Releases up to 3.32.0 ignore
+unknown names and `productionFactor`, fail for `capex`, and leave the last sampled price in the engine.
 
 ---
 

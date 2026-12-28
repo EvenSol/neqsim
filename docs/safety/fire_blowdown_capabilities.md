@@ -25,3 +25,11 @@ This note summarizes the current fire, heat-transfer, and structural integrity h
 - Fire heat input is based on the separator’s geometry and process temperature, not on how much gas is flowing to the flare; flare-rate changes will not alter the radiative or pool-fire heat loads unless they change level/area or temperature.
 - Apply fire heat as a separator duty via `separator.setDuty(fireResult.totalFireHeat())`; the separator’s `runTransient` call will consume that duty in its energy balance so the process temperature responds to fire loading without manual temperature edits.
 - The runnable `SeparatorFireDepressurizationExample` demonstrates end-to-end use by routing a separator blowdown to a flare while evaluating fire loads, wall temperatures, and rupture margin over time.
+
+## Worked examples
+
+The [fire safety notebooks](https://github.com/EvenSol/NeqSim-Colab/blob/master/notebooks/firesafety/00_fire_safety_overview.ipynb) use these classes in 16 connected
+Colab notebooks, from fire load to an integrated plant study. They compare the results with
+analytical solutions and published fire and blowdown tests, and state where no validation exists.
+The layered wall with temperature-dependent properties, passive fire protection and the coupled relief
+and blowdown model are Python extensions in the notebooks and not part of NeqSim.

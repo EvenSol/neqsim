@@ -92,6 +92,7 @@ accountable review remain mandatory.
 | --- | --- |
 | [Fire-case blowdown capabilities](fire_blowdown_capabilities) | Fire-exposed blowdown simulation |
 | [Fire heat-transfer enhancements](fire_heat_transfer_enhancements) | Fire heat flux and wall heat-transfer modeling |
+| [Fire safety notebooks](https://github.com/EvenSol/NeqSim-Colab/blob/master/notebooks/firesafety/00_fire_safety_overview.ipynb) | Sixteen Colab notebooks: fire loads, relief, blowdown, rupture, fire protection |
 | [Dispersion and consequence](dispersion_and_consequence) | Source-term, dispersion, radiation, and consequence-analysis handoff |
 | [Release and dispersion scenarios](../process/safety/release-dispersion-scenarios) | Structured release scenarios with explicit inputs and limitations |
 | [Vessel thermomechanical safety](vessel_thermomechanical_safety) | Dynamic PSV screening and thermomechanical response |

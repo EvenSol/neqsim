@@ -4,6 +4,7 @@ import math
 import re
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 from check_fields import check, column_mesh, field, step_count
 from lid import cell_volumes, wall_inputs
@@ -46,7 +47,63 @@ def work_step(residual, storage, export, power, dt):
     return residual - storage - dt * (export + power)
 
 
-def inventory(folder, phase, count, density, enthalpy):
+def check_wall_flux(rates, dt, mass):
+    """Reject leakage above one representable increment of phase inventory."""
+    # A solver can write tiny nonzero wall fluxes even for fixed zero U.
+    # Integrate absolute rates [kg/s] so opposite leaks cannot cancel.
+    leaked = dt * math.fsum(map(abs, rates))
+    if not leaked <= math.ulp(mass):
+        raise ValueError(f"Sealed wall leakage {leaked} kg exceeds phase mass precision")
+
+
+def local_continuity(before, after, faces, rates, inlet, outlet, dt):
+    """Euler phase mass residual [kg] in each cell of this sealed-side column."""
+    residual = [b - a for a, b in zip(before, after, strict=True)]
+    for (owner, neighbour), rate in zip(faces, rates, strict=True):
+        # Internal alphaRhoPhi is positive out of the owner. Both end
+        # patches use outward normals and the row order checked below.
+        residual[owner] += dt * rate
+        residual[neighbour] -= dt * rate
+    offset = len(residual) - len(outlet)
+    for i, (bottom, top) in enumerate(zip(inlet, outlet, strict=True)):
+        residual[i] += dt * bottom
+        residual[offset + i] += dt * top
+    return residual
+
+
+def continuity_energy(residual, specific, h0):
+    """Estimate the term subtracted in Foundation 13 heEqn, in joules."""
+    # ThermalPhaseModel.C lines 130-143, build 18870c24d21c:
+    # -Sp(contErr,h) - contErr*K. Use the same datum as shifted_step.
+    # Saved h + K and mass fluxes can differ from matrix assembly states.
+    return math.fsum(
+        dm * (hk - h0) for dm, hk in zip(residual, specific, strict=True)
+    )
+
+
+def shifted_sum(weights, enthalpy, kinetic, h0):
+    """Sum advected energy [J or W] with masses [kg] or outward rates [kg/s]."""
+    # Shift before adding kinetic energy. Rounding h + K at the original
+    # water datum can lose all of K even before summing over the mesh.
+    return math.fsum(
+        w * ((h - h0) + k)
+        for w, h, k in zip(weights, enthalpy, kinetic, strict=True)
+    )
+
+
+class Inventory(NamedTuple):
+    """Integrated state plus the local values used in the phase energy equation."""
+
+    mass: float
+    energy: float
+    potential: float
+    power: float
+    cell_mass: list[float]
+    enthalpy_plus_kinetic: list[float]
+    shifted_energy: float
+
+
+def inventory(folder, phase, count, density, enthalpy, h0):
     """Integrate mass and sensible internal plus kinetic energy, u = hs - p/rho."""
     p = field(folder, "p", count, verbose=False)
     t = field(folder, "T" + phase, count, verbose=False)
@@ -67,15 +124,15 @@ def inventory(folder, phase, count, density, enthalpy):
         if mismatch > 1e-5:
             raise ValueError("Solver and independent density lookup disagree")
     mass = [v * a * r for v, a, r in zip(volumes, alpha, rho, strict=True)]
+    sensible = list(map(enthalpy, p, t))
+    kinetic = [
+        0.5 * sum(v * v for v in u[3 * i : 3 * i + 3]) for i in range(count)
+    ]
+    # Keep the original summation order for the raw inventory audit.
     energy = math.fsum(
-        m
-        * (
-            enthalpy(p[i], t[i])
-            - p[i] / rho[i]
-            + 0.5 * sum(v * v for v in u[3 * i : 3 * i + 3])
-        )
-        for i, m in enumerate(mass)
+        m * (sensible[i] - p[i] / rho[i] + kinetic[i]) for i, m in enumerate(mass)
     )
+    specific = [h + k for h, k in zip(sensible, kinetic, strict=True)]
     potential = 0.0
     if phase:
         # constant/g points down. In blockMesh order x varies fastest.
@@ -84,7 +141,14 @@ def inventory(folder, phase, count, density, enthalpy):
         potential = 9.81 * math.fsum(
             m * ((i // nx + 0.5) / ny) for i, m in enumerate(mass)
         )
-    return math.fsum(mass), energy, potential, gravity_power(mass, u) if phase else 0.0
+    power = gravity_power(mass, u) if phase else 0.0
+    # m * p/rho = alpha * V * p. Keep this term independent of the
+    # enthalpy datum and avoid dividing by a phase mass at low holdup.
+    pressure_volume = math.fsum(
+        a * v * pressure for a, v, pressure in zip(alpha, volumes, p, strict=True)
+    )
+    shifted = shifted_sum(mass, sensible, kinetic, h0) - pressure_volume
+    return Inventory(math.fsum(mass), energy, potential, power, mass, specific, shifted)
 
 
 def inlet_error(phase, rates, pressure, temperature, velocity, density):
@@ -118,26 +182,27 @@ def inlet_error(phase, rates, pressure, temperature, velocity, density):
     return lookup, ideal
 
 
-def flux(folder, phase, enthalpy, density):
+def flux(folder, phase, enthalpy, density, h0):
     """Sum signed mass and advective energy rates through the end patches."""
     faces, _ = column_mesh(folder.parent)
-    mass = energy = potential = 0.0
+    mass = energy = potential = shifted = 0.0
+    ends = []
     for patch in ("inlet", "outlet"):
         rates = field(folder, "alphaRhoPhi" + phase, faces, 1, patch, False)
         p = field(folder, "p", faces, 1, patch, False)
         t = field(folder, "T" + phase, faces, 1, patch, False)
         u = field(folder, "U" + phase, faces, 3, patch, False)
+        ends.append(rates)
         mass += math.fsum(rates)
         if patch == "inlet":
             lookup, ideal = inlet_error(phase, rates, p, t, u, density)
         if patch == "outlet":
             potential = 9.81 * math.fsum(rates)
-        energy += math.fsum(
-            rate
-            * (enthalpy(p[i], t[i]) + 0.5 * sum(v * v for v in u[3 * i : 3 * i + 3]))
-            for i, rate in enumerate(rates)
-        )
-    return mass, energy, potential, lookup, ideal
+        sensible = list(map(enthalpy, p, t))
+        kinetic = [0.5 * sum(v * v for v in u[3 * i : 3 * i + 3]) for i in range(faces)]
+        energy += shifted_sum(rates, sensible, kinetic, 0.0)
+        shifted += shifted_sum(rates, sensible, kinetic, h0)
+    return mass, energy, potential, lookup, ideal, ends, shifted
 
 
 def shifted_step(before, after, rates, dt, h0):
@@ -163,8 +228,8 @@ def patch_heat(cell, face, alpha, conductivity, rows):
     return math.fsum(terms) * area * 2 * rows
 
 
-def vertical_weights(mesh, nx, ny):
-    """Cell-centre rise in row units along each owner-to-neighbour face."""
+def column_faces(mesh, nx, ny):
+    """Read face orientation and cell-centre rise in row units."""
     def labels(name):
         data = (mesh / name).read_text().split("\n(\n", 1)[1].split(")", 1)[0]
         return list(map(int, data.split()))
@@ -178,7 +243,7 @@ def vertical_weights(mesh, nx, ny):
         if min(a, b) < 0 or max(a, b) >= nx * ny or abs(dx) + abs(dy) != 1:
             raise ValueError("Unexpected column connectivity")
         weights.append(dy)
-    return weights
+    return list(zip(owner[:len(neighbour)], neighbour, strict=True)), weights
 
 
 def face_power(weights, rates, inlet, outlet, rows):
@@ -222,7 +287,7 @@ def end_heat(folder, phase, kappa):
 
 def audit(case):
     """Use every Euler step for open boundaries. Never extrapolate one final rate."""
-    phases, count = check(case)
+    phases, count, history = check(case)
     energy_change = gravity = datum = startup = 0.0
     steps = step_count(case)
     dt = 0.001 / steps
@@ -235,27 +300,34 @@ def audit(case):
     residuals = [0.0] * steps
     work_residuals = [0.0] * steps
     continuity = [0.0] * steps
+    local_energy = [0.0] * steps
+    direct_work = [0.0] * steps
     if trace:
         nx, ny = column_mesh(case)
-        weights = vertical_weights(case / "constant/polyMesh", nx, ny)
+        faces, weights = column_faces(case / "constant/polyMesh", nx, ny)
     for phase in phases:
         path = case / "constant" / ("physicalProperties" + phase)
         rho, hs = table(path, "rho"), table(path, "hs")
-        m0, e0, g0, _ = inventory(case / "0", phase, count, rho, hs)
-        m1, e1, g1, _ = inventory(case / "0.001", phase, count, rho, hs)
+        h0 = 0.0
+        if phase:
+            initial_t = field(case / "0", "T" + phase, count, verbose=False)
+            h0 = hs(100000, initial_t[0])
+        previous = inventory(case / "0", phase, count, rho, hs, h0)
+        m0, e0, g0 = previous[:3]
+        m1, e1, g1 = inventory(case / "0.001", phase, count, rho, hs, h0)[:3]
         dm, de = m1 - m0, e1 - e0
         print(
             f"{case.name}{phase} initial kg={m0:.12g} delta kg={dm:.9g} delta J={de:.9g}"
         )
         if phase:
             times = [case / f"{i * dt:g}" for i in range(1, steps + 1)]
-            rates = [flux(folder, phase, hs, rho) for folder in times]
+            rates = [flux(folder, phase, hs, rho, h0) for folder in times]
             if phase == ".air":
                 print(
                     f"Peak inlet relative errors: table={max(r[3] for r in rates):.8g} "
                     f"ideal={max(r[4] for r in rates):.8g}"
                 )
-            first_state = inventory(times[0], phase, count, rho, hs)
+            first_state = inventory(times[0], phase, count, rho, hs, h0)
             first = first_state[0] - m0 + dt * rates[0][0]
             print(f"First step mass residual / initial mass = {first / m0:.8g}")
             dm += dt * math.fsum(r[0] for r in rates)
@@ -263,10 +335,7 @@ def audit(case):
             gravity += g1 - g0 + dt * math.fsum(r[2] for r in rates)
             # Subtracting a constant h0 from stored and transported energy
             # changes the residual by -h0 times the signed mass error.
-            initial_t = field(case / "0", "T" + phase, count, verbose=False)
-            h0 = hs(100000, initial_t[0])
             datum += h0 * dm
-            previous = (m0, e0, g0)
             startup += shifted_step(previous, first_state, rates[0], dt, h0)
             kappa = table(path, "kappa")
             powers = [end_heat(folder, phase, kappa) for folder in times]
@@ -281,12 +350,18 @@ def audit(case):
                     state = (
                         first_state
                         if i == 0
-                        else inventory(times[i], phase, count, rho, hs)
+                        else inventory(times[i], phase, count, rho, hs, h0)
                     )
                     step = shifted_step(previous, state, rates[i], dt, h0)
                     residuals[i] += step
                     work_residuals[i] += work_step(
                         step, state[2] - previous[2], rates[i][2], state[3], dt
+                    )
+                    # Same work balance with the phase datum removed before
+                    # integration. Keep the original calculation as a control.
+                    direct_work[i] += (
+                        state.shifted_energy - previous.shifted_energy
+                        + dt * (rates[i][6] - state.power)
                     )
                     # Isolate the height-weighted continuity residual from
                     # the difference between face and cell transport.
@@ -297,7 +372,22 @@ def audit(case):
                     gain = face_power(
                         weights, internal, rates[i][0] - outlet_rate, outlet_rate, ny
                     )
-                    continuity[i] += state[2] - previous[2] + dt * (rates[i][2] - gain)
+                    expected = state.potential - previous.potential + dt * (rates[i][2] - gain)
+                    continuity[i] += expected
+                    walls = field(times[i], "alphaRhoPhi" + phase, 2 * ny, 1, "walls", False)
+                    check_wall_flux(walls, dt, state.mass)
+                    cells = local_continuity(
+                        previous.cell_mass, state.cell_mass, faces, internal, *rates[i][5], dt
+                    )
+                    # Check both the global sum and the independent height
+                    # moment. Allow roundoff on inventories of order 10 kg.
+                    total = state.mass - previous.mass + dt * rates[i][0]
+                    moment = 9.81 * math.fsum(
+                        dm * ((j // nx + 0.5) / ny) for j, dm in enumerate(cells)
+                    )
+                    if abs(math.fsum(cells) - total) > 1e-12 or abs(moment - expected) > 1e-11:
+                        raise ValueError("Local and integrated continuity disagree")
+                    local_energy[i] += continuity_energy(cells, state.enthalpy_plus_kinetic, h0)
                     previous = state
         print(f"Signed mass residual / initial mass = {dm / m0:.8g}")
         if not phase and abs(dm / m0) > 1e-6:
@@ -362,6 +452,36 @@ def audit(case):
                     f"{label} [J] = {math.fsum(terms):.9g} "
                     f"absolute sum [J] = {math.fsum(map(abs, terms)):.9g}"
                 )
+            adjusted = [
+                r - c for r, c in zip(work_errors, local_energy, strict=True)
+            ]
+            direct = [
+                w - q - c for w, q, c in zip(direct_work, end_energy, local_energy, strict=True)
+            ]
+            # Reuse the endpoint tolerance for two algebraically equivalent
+            # paths. Compare every step so that opposite errors cannot hide.
+            rounding = max(abs(a - b) for a, b in zip(adjusted, direct, strict=True))
+            if not rounding <= 1e-7:
+                raise ValueError("Early and late datum shifts disagree")
+            peak_direct = max(range(steps), key=lambda i: abs(direct[i]))
+            print(
+                f"Early shift work less local term [J] = {math.fsum(direct):.9g} "
+                f"absolute sum [J] = {math.fsum(map(abs, direct)):.9g} "
+                f"peak [J] = {direct[peak_direct]:.9g} at t [s] = {(peak_direct + 1) * dt:g} "
+                f"max shift difference [J] = {rounding:.9g}"
+            )
+            worst = max(range(steps), key=lambda i: abs(adjusted[i]))
+            incoming, outgoing = history["h.air"][worst]
+            print(
+                f"Local continuity energy [J] = {math.fsum(local_energy):.9g} "
+                f"absolute sum [J] = {math.fsum(map(abs, local_energy)):.9g}"
+            )
+            print(
+                f"Work less local term [J] = {math.fsum(adjusted):.9g} "
+                f"absolute sum [J] = {math.fsum(map(abs, adjusted)):.9g} "
+                f"peak [J] = {adjusted[worst]:.9g} at t [s] = {(worst + 1) * dt:g} "
+                f"h.air incoming={incoming:.8g} outgoing={outgoing:.8g}"
+            )
             peak = max(range(steps), key=lambda i: abs(errors[i]))
             print(
                 f"After Fourier correction: absolute sum [J] = {math.fsum(map(abs, errors)):.9g} "

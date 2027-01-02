@@ -8,23 +8,44 @@ from tempfile import TemporaryDirectory
 
 from balances import (
     check_end_rows,
+    check_wall_flux,
+    column_faces,
+    continuity_energy,
     face_power,
     gravity_power,
+    local_continuity,
     patch_heat,
     shifted_step,
-    vertical_weights,
+    shifted_sum,
     work_step,
 )
 from check_fields import column_history, step_count
 
 
 class ColumnTest(unittest.TestCase):
+    def test_small_energy_on_large_datum(self):
+        # 10 kg at 2.5 MJ/kg below the datum. A kinetic increment
+        # of 1e-10 J/kg is smaller than one ulp of the specific enthalpy.
+        h = -2.5e6
+        self.assertEqual(10 * (h + 1e-10) - 10 * h, 0)
+        self.assertEqual(shifted_sum([10], [h], [1e-10], h), 1e-9)
+
+    def test_signed_face_energy(self):
+        # Two incoming kg/s at 8 J/kg and one outgoing at 10 J/kg.
+        for datum in (0, -2.5e6, 1e7):
+            self.assertEqual(
+                shifted_sum([-2, 1], [datum + 5, datum + 9], [3, 1], datum), -6
+            )
+        with self.assertRaises(ValueError):
+            shifted_sum([1], [0], [], 0)
+
     def test_face_transport(self):
         with TemporaryDirectory() as directory:
             mesh = Path(directory)
             (mesh / "owner").write_text("5\n(\n0 0 3 2 0\n)")
             (mesh / "neighbour").write_text("4\n(\n1 2 1 3\n)")
-            weights = vertical_weights(mesh, 2, 2)
+            faces, weights = column_faces(mesh, 2, 2)
+            self.assertEqual(faces, [(0, 1), (0, 2), (3, 1), (2, 3)])
             self.assertEqual(weights, [0, 1, -1, 0])
             # Two parallel 1 kg/s streams traverse both half cells and
             # the internal face. Reversing the flow reverses the power.
@@ -34,7 +55,45 @@ class ColumnTest(unittest.TestCase):
                 self.assertAlmostEqual(power, 19.62 * sign)
             (mesh / "neighbour").write_text("4\n(\n3 2 1 3\n)")
             with self.assertRaises(ValueError):
-                vertical_weights(mesh, 2, 2)
+                column_faces(mesh, 2, 2)
+
+    def test_sealed_wall_roundoff(self):
+        # Water, 0.65 ms in the 1e-11 pressure control from run 53303476889.
+        check_wall_flux([0.0, 1.2695494473838868e-33], 12.5e-6, 10.19)
+        # At 1 kg one binary64 increment is 2**-52 kg. Two equal
+        # and opposite faces each leak one increment in half a second.
+        check_wall_flux([2**-51], 0.5, 1.0)
+        with self.assertRaises(ValueError):
+            check_wall_flux([2**-51, -(2**-51)], 0.5, 1.0)
+        with self.assertRaises(ValueError):
+            check_wall_flux([1e-10], 12.5e-6, 0.005)
+
+    def test_local_mass_and_energy(self):
+        # 2 x 2, 0.5 s. An upward stream passes through the left column
+        # and a downward stream through the right. Internal faces have
+        # opposite orientations. A transverse flux creates cancelling
+        # errors in the bottom row that the global balance cannot see.
+        faces = [(0, 2), (3, 1), (0, 1)]
+        mass = [1.0] * 4
+        for sign in (1, -1):
+            residual = local_continuity(
+                mass, mass, faces, [2, 3, sign], [-2, 3], [2, -3], 0.5
+            )
+            self.assertEqual(residual, [0.5 * sign, -0.5 * sign, 0, 0])
+            self.assertEqual(sum(residual), 0)
+            self.assertEqual(continuity_energy(residual, [17, 11, 5, 4], 4), 3 * sign)
+
+    def test_local_datum_and_storage(self):
+        residual = local_continuity([1, 1], [2, 1], [(0, 1)], [-2], [0], [-1], 0.5)
+        self.assertEqual(residual, [0, 0.5])
+        for shift in (0, 1e6):
+            self.assertEqual(
+                continuity_energy(residual, [shift, shift + 12], shift + 2), 5
+            )
+        with self.assertRaises(ValueError):
+            local_continuity([1, 1], [1, 1], [(0, 1)], [], [0], [0], 1)
+        with self.assertRaises(ValueError):
+            continuity_energy(residual, [1], 0)
 
     def test_gravity_power(self):
         # Equal counterflow speeds with unequal masses. Horizontal velocities

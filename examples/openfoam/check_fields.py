@@ -161,10 +161,11 @@ def check(case):
         velocity = field(folder, "U" + suffix, count, 3)
         if all(value == velocity[i % 3] for i, value in enumerate(velocity)):
             raise ValueError("No motion detected")
+    history = {}
     if column:
         # Count actual iterations, since a dictionary edit can be ignored or
         # a convergence control can terminate the loop early.
-        column_history(log, case, phases)
+        history = column_history(log, case, phases)
         worst = 0.0
         ranges = {"p": (50000, 500000)}
         ranges.update({"T" + phase: (280, 325) for phase in phases})
@@ -199,7 +200,7 @@ def check(case):
                 raise ValueError(f"Invalid phase fractions at {time}")
         print(f"Peak internal values over all times (Pa, K) = {peaks}")
         print(f"Maximum phase sum error over all times = {worst:.8g}")
-    return phases, count
+    return phases, count, history
 
 
 if __name__ == "__main__":

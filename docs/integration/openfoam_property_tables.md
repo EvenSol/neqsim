@@ -420,6 +420,62 @@ Outward flow travels −half a row at the inlet and +half at the outlet.
 The remaining difference is face transport minus the cell estimate.
 Add signed contributions step by step before taking absolute values.
 
+### Local phase continuity and outer coupling
+
+For `column` and `three` on the 50 × 150 mesh, compare
+`-tight-15-digits-fine-half` with the corresponding `-tight-30-` and
+`-tight-45-` cases. This doubles then triples the outer passes at 50 µs.
+Repeat the 15 and 30 pass comparison with `quarter` at 25 µs. All cases
+save 17 digits and use the same pressure tolerance of 1e-8. The extra
+30 and 45 pass runs are in the ordinary two-fluid and three-fluid
+archives. Compare the absolute sum and time of peak error with the
+incoming air enthalpy residual **at that step**, then check the cost.
+A peak may move when the trajectory changes.
+
+The [phase continuity equation](https://github.com/OpenFOAM/OpenFOAM-13/blob/18870c24d21c/applications/modules/multiphaseEuler/phaseSystem/phaseModels/MovingPhaseModel/MovingPhaseModel.C#L229)
+gives a cell residual in kg for this fixed mesh without mass sources.
+For each phase take the change in cell mass and add the Euler step
+duration times the sum of outward `alphaRhoPhi` in kg/s. Add each
+internal flux to the owner and subtract it from the neighbour. The
+audit checks the sum and the height moment against the independent
+integrated balances. For each phase the total absolute side-wall flux
+times the timestep must be no larger than one floating-point increment
+of its mass in kg. Taking absolute values prevents cancellation between
+opposite leaks. This allows roundoff at the nominally sealed walls.
+
+In the [enthalpy equation](https://github.com/OpenFOAM/OpenFOAM-13/blob/18870c24d21c/applications/modules/multiphaseEuler/phaseSystem/phaseModels/ThermalPhaseModel/ThermalPhaseModel.C#L130-L143)
+the continuity error multiplies both enthalpy and kinetic energy.
+Multiply each mass residual by the saved `hs - h0 + |U|²/2` in J/kg
+with the same phase reference as the shifted balance. Sum over cells
+and phases and subtract that signed energy from the body-work residual
+after end heat. The audit prints the term and both balances separately.
+This estimates a discrete term using end states. The assembled matrix
+uses intermediate states. Keep the raw physical balance for comparison.
+
+#### Check the effect of subtracting large inventories
+
+Read the `Early shift work less local term` line alongside `Work less
+local term`. They evaluate the same balance in two orders. At each cell
+use `m = alpha * rho * V` in kg and `K = |U|²/2` in J/kg. Subtracting
+`h0 * m` from `m * (hs + K - p/rho)` gives
+`m * ((hs - h0) + K) - alpha * V * p` in J. Use the same shift before
+multiplying by outward face mass rates in kg/s for advective export in W.
+Both forms use the same saved gravity work, heat and continuity term.
+
+Prefer the early shift for small residuals. A 25 MJ inventory has a
+binary64 spacing of about 3.7 nJ. Subtracting successive rounded totals
+can change a sum of absolute errors even when signed errors nearly cancel.
+The audit compares each step against the existing 0.1 µJ allowance for
+the inventory calculation. This checks numerical consistency only.
+
+For example, replay the two-fluid 15-pass 12.5 µs fields from
+[run 53303476889](https://github.com/equinor/neqsim/actions/runs/53303476889/artifacts/18467099907).
+The absolute sum over 80 steps falls from 0.208 to 0.121 µJ when
+shifting first. An independent SciPy RegularGridInterpolator replay
+gave 0.122 µJ using cell energy differences and subtracting the mixture
+pressure change once per cell, since the fractions sum to one.
+These are postprocessing differences on identical solver fields.
+
 ### Heat through the column ends
 
 The fixed inlet temperature can remove heat even when advection carries

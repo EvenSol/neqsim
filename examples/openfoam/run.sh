@@ -24,7 +24,8 @@ cases=(cavity column fine half three)
 for base in column three; do
   for variant in fine half outer single outer-fine outer-half outer-fine-half tight-fine-half \
       tight-12-fine-half tight-15-fine-half tight-15-fine-quarter tight-15-fine-eighth \
-      tight-15-digits-fine-half tight-15-digits-fine-quarter tight-15-digits-fine-eighth tight-15-digits-pressure-fine-eighth; do
+      tight-15-digits-fine-half tight-15-digits-fine-quarter tight-15-digits-fine-eighth tight-15-digits-pressure-fine-eighth \
+      tight-30-digits-fine-half tight-45-digits-fine-half tight-30-digits-fine-quarter; do
     cp -R "$out/$base" "$out/$base-$variant"
     cases+=("$base-$variant")
   done
@@ -92,6 +93,8 @@ for caseName in "${cases[@]}"; do
             case "$caseName" in
               *-tight-12-*) outer=12 ;;
               *-tight-15-*) outer=15 ;;
+              *-tight-30-*) outer=30 ;;
+              *-tight-45-*) outer=45 ;;
             esac
             foamDictionary system/fvSolution -entry PIMPLE/nOuterCorrectors -set "$outer"
             ;;

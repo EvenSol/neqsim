@@ -387,8 +387,7 @@ public final class SchemaCatalog {
     properties.put("equipmentDesign",
         objectProp("Design data in the lists valveSizingGroups, separatorSizing, compressorSizing and coolerSizing"));
     properties.put("runStep", boolProp("With areas: run one step of each area instead of iterating to convergence"));
-    properties.put("reliefCases", typedArraySchema(
-        "Process-linked runRelief cases. fireHeatInput requires vessel. gas requires a single-phase loadStream, relieving temperature_K, and either setPressure_bara or a SafetyReliefValve named in psv. For multi-area models specify area."));
+    properties.put("reliefCases", processReliefCasesSchema());
     properties.put("maxDischargeTemperature_C",
         numberProp("Compressor warning threshold in the operating report, default 150 C"));
     properties.put("includeStreamSummary", boolProp(
@@ -4021,6 +4020,37 @@ public final class SchemaCatalog {
     example.put("specificHeatRatio", 1.28);
     schema.put("examples", Collections.singletonList(example));
     return GSON.toJson(schema);
+  }
+
+  /**
+   * Describes the caller-supplied fields of the process-linked relief cases, excluding derived inputs.
+   *
+   * @return array schema for the two supported process-linked cases
+   */
+  private static Map<String, Object> processReliefCasesSchema() {
+    Map<String, Object> fields = new LinkedHashMap<>();
+    fields.put("case", enumProp("Process-linked relief case", Arrays.asList("gas", "fireHeatInput")));
+    fields.put("area", stringProp("Required area name for multi-area models"));
+    fields.put("vessel", stringProp("Separator supplying the wetted area (fireHeatInput)"));
+    fields.put("loadStream", stringProp("Single-phase gas stream supplying mass flow and molecular weight (gas)"));
+    fields.put("psv", stringProp("SafetyReliefValve supplying the set pressure (gas), instead of setPressure_bara"));
+    fields.put("setPressure_bara", numberProp("PSV set pressure [bara] (gas), instead of psv"));
+    fields.put("temperature_K", numberProp("Relieving temperature [K] (gas)"));
+    fields.put("overpressureFraction", numberProp("Allowable overpressure fraction; default 0.21 (gas)"));
+    fields.put("backPressure_bara", numberProp("Total back pressure [bara]; default 1.0 (gas)"));
+    fields.put("builtUpBackPressure_bar", numberProp("Built-up back pressure [bar], used for warnings (gas)"));
+    fields.put("bellowsBackPressureFactor", numberProp("Supplier or API 520 Kb for balanced bellows (gas)"));
+    fields.put("compressibility", numberProp("Gas compressibility Z at relieving conditions; default 1.0 (gas)"));
+    fields.put("specificHeatRatio", numberProp("Gas Cp/Cv ratio; default 1.3 (gas)"));
+    fields.put("balancedBellows", boolProp("Balanced bellows; default false (gas)"));
+    fields.put("ruptureDisk", boolProp("Upstream rupture disk; default false (gas)"));
+    fields.put("hasDrainage", boolProp("Adequate drainage; default false (fireHeatInput)"));
+    fields.put("hasFireFighting", boolProp("Prompt fire fighting; default false (fireHeatInput)"));
+    return recordArraySchema(
+        "Process-linked runRelief cases. For gas, loadStream supplies mass flow and molecular weight; supply "
+            + "temperature_K and either setPressure_bara or psv. For fireHeatInput, vessel supplies wetted area. "
+            + "For multi-area models specify area.",
+        fields);
   }
 
   /**

@@ -90,6 +90,7 @@ public final class ProcessFieldCheck {
         unused.addAll(findInBlock(definition, block));
       }
     }
+    unused.addAll(findReliefFields(definition));
     if (!hasAreas(definition)) {
       unused.addAll(findInBlock(definition, "connections"));
       return unused;
@@ -99,6 +100,52 @@ public final class ProcessFieldCheck {
         for (UnusedField field : findInArea(area.getValue().getAsJsonObject())) {
           unused.add(new UnusedField(AREAS + "." + area.getKey() + "." + field.path(), field.name(), field.suggestion(),
               field.selected()));
+        }
+      }
+    }
+    return unused;
+  }
+
+  /**
+   * Checks the fields of process-linked relief cases, including fields for the other kind of case.
+   *
+   * @param definition process definition
+   * @return unused relief fields with their indexed paths
+   */
+  private static List<UnusedField> findReliefFields(JsonObject definition) {
+    List<UnusedField> unused = new ArrayList<>(findInBlock(definition, "reliefCases"));
+    if (!definition.has("reliefCases") || !definition.get("reliefCases").isJsonArray()) {
+      return unused;
+    }
+    Set<String> fireFields = Set.of("vessel", "hasDrainage", "hasFireFighting");
+    Set<String> gasFields = Set.of("loadStream", "psv", "setPressure_bara", "temperature_K", "overpressureFraction",
+        "backPressure_bara", "builtUpBackPressure_bar", "bellowsBackPressureFactor", "compressibility",
+        "specificHeatRatio", "balancedBellows", "ruptureDisk");
+    for (int i = 0; i < definition.getAsJsonArray("reliefCases").size(); i++) {
+      JsonElement entry = definition.getAsJsonArray("reliefCases").get(i);
+      if (!entry.isJsonObject()) {
+        continue;
+      }
+      JsonObject item = entry.getAsJsonObject();
+      JsonElement kind = item.get("case");
+      if (kind == null || !kind.isJsonPrimitive() || !kind.getAsJsonPrimitive().isString()) {
+        continue;
+      }
+      String selected = kind.getAsString();
+      Set<String> other = switch (selected) {
+      case "gas" -> fireFields;
+      case "fireHeatInput" -> gasFields;
+      default -> Collections.emptySet();
+      };
+      if (!"gas".equals(selected) && !"fireHeatInput".equals(selected)) {
+        continue;
+      }
+      String path = "reliefCases[" + i + "].";
+      for (String name : item.keySet()) {
+        if (other.contains(name)) {
+          unused.add(new UnusedField(path + name, name, null, "for case '" + selected + "'"));
+        } else if ("area".equals(name) && !hasAreas(definition)) {
+          unused.add(new UnusedField(path + name, name, null, "without 'areas'"));
         }
       }
     }

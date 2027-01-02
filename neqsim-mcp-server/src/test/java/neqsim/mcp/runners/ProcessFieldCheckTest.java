@@ -133,6 +133,63 @@ class ProcessFieldCheckTest {
     assertEquals(suggestion, unused.get(0).suggestion());
   }
 
+  /** Checks misspellings and case-specific fields with their exact indexed location. */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', quoteCharacter = '`', value = {
+      "'case':'gas','overpresureFraction':0.1 | overpresureFraction | overpressureFraction",
+      "'case':'fireHeatInput','hasFireFightng':true | hasFireFightng | hasFireFighting",
+      "'case':'fireHeatInput','temperature_K':320 | temperature_K | ", "'case':'gas','vessel':'V' | vessel | ",
+      "'case':'gas','area':'a' | area | "})
+  void processReliefFieldsAreChecked(String fields, String name, String suggestion) {
+    List<UnusedField> unused = ProcessFieldCheck.find(json(single("'reliefCases':[{" + fields + "}],")));
+    assertEquals(1, unused.size(), unused::toString);
+    assertEquals("reliefCases[0]." + name, unused.get(0).path());
+    assertEquals(suggestion, unused.get(0).suggestion());
+  }
+
+  /** Documents every caller input without flagging valid gas, fire, or multi-area cases. */
+  @Test
+  void acceptsProcessReliefFields() {
+    String gas = "'case':'gas','loadStream':'feed','setPressure_bara':50,'temperature_K':320,"
+        + "'overpressureFraction':0.1,'backPressure_bara':1,'builtUpBackPressure_bar':0,"
+        + "'bellowsBackPressureFactor':1,'balancedBellows':true,'ruptureDisk':false,"
+        + "'compressibility':0.9,'specificHeatRatio':1.3";
+    String fire = "'case':'fireHeatInput','vessel':'V','hasDrainage':true,'hasFireFighting':false";
+    assertTrue(ProcessFieldCheck.find(json(single("'reliefCases':[{" + gas + "},{" + fire + "}],"))).isEmpty());
+    assertTrue(ProcessFieldCheck
+        .find(json(plant("'reliefCases':[{'area':'a'," + gas + "},{'area':'a'," + fire + "}],", ""))).isEmpty());
+    assertTrue(ProcessFieldCheck.find(json(single("'reliefCases':[{'case':'gas','psv':'PSV'}],"))).isEmpty());
+  }
+
+  /** A mistyped overpressure must not silently produce the nominal-pressure-default screening result. */
+  @Test
+  void processReliefWarningSurvivesExecution() {
+    String extra = "'reliefCases':[{'case':'gas','loadStream':'feed','setPressure_bara':50,"
+        + "'temperature_K':320,'overpresureFraction':0.10}],";
+    String wrong = single(extra).replace('\'', '"');
+    String right = wrong.replace("overpresureFraction", "overpressureFraction");
+    String message = "'reliefCases[0].overpresureFraction' is not used by run_process. "
+        + "Did you mean 'overpressureFraction'?";
+    JsonObject preflight = json2(Validator.validate(wrong));
+    assertTrue(preflight.get("valid").getAsBoolean(), preflight::toString);
+    assertTrue(preflight.toString().contains(message), preflight::toString);
+    JsonObject warned = json2(ProcessRunner.run(wrong));
+    JsonObject accepted = json2(ProcessRunner.run(right));
+    assertEquals("success", warned.get("status").getAsString(), warned::toString);
+    assertEquals("success", accepted.get("status").getAsString(), accepted::toString);
+    assertEquals("warning", verdict(warned));
+    assertTrue(warned.get("warnings").toString().contains(message), warned::toString);
+    assertFalse(accepted.toString().contains(message), accepted::toString);
+    JsonObject warnedCase = warned.getAsJsonArray("reliefCases").get(0).getAsJsonObject();
+    JsonObject acceptedCase = accepted.getAsJsonArray("reliefCases").get(0).getAsJsonObject();
+    assertEquals(0.21, warnedCase.getAsJsonObject("correctionFactors").get("overpressureFraction").getAsDouble(),
+        1e-12);
+    assertEquals(0.10, acceptedCase.getAsJsonObject("correctionFactors").get("overpressureFraction").getAsDouble(),
+        1e-12);
+    assertTrue(acceptedCase.getAsJsonObject("sizing").get("requiredArea_mm2").getAsDouble() > warnedCase
+        .getAsJsonObject("sizing").get("requiredArea_mm2").getAsDouble());
+  }
+
   /** An input with an unread field is not said to satisfy the schema, and a right one is. */
   @Test
   void schemaIsOnlyOkWithoutUnreadFields() {

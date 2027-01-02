@@ -440,11 +440,13 @@ In a process definition, `validateInput`, `runProcess`, `runDynamic` and process
 - **Names at the wrong level.** `autoSizing`, `antiSurgeSystems` and the report options count only at the top, beside
   `areas`. `fluid`, `process` and `connections` count only inside each area when there are areas. `maxIterations`, the
   tolerances, `runStep` and `interAreaLinks` have no effect without `areas`. The warning says where the field belongs.
-- **Entries of blocks.** `antiSurgeSystems`, `autoSizing`, `interAreaLinks`, `connections`, `controlPhilosophy` and
-  `highPressureTrip` are compared with the schema at every level, for example
-  `antiSurgeSystems[0].stages[0].recycleDesing`.
+- **Entries of blocks.** `antiSurgeSystems`, `autoSizing`, `interAreaLinks`, `connections`, `controlPhilosophy`,
+  `highPressureTrip` and `reliefCases` are compared with the schema at every level, for example
+  `antiSurgeSystems[0].stages[0].recycleDesing` or `reliefCases[0].overpresureFraction`. Relief fields for the
+  other case type and an `area` on a single-process request also give warnings. Correct the warning before using
+  a screening result; a misspelled overpressure input otherwise leaves the default in effect.
 
-The entries of `reliefCases`, `equipmentDesign` and `designCapacities` are not checked in this way. `compareProcesses`
+The entries of `equipmentDesign` and `designCapacities` are not checked in this way. `compareProcesses`
 uses only `fluid` and `process` of each case, and says nothing about other fields.
 
 `calculateStandard` and `sizeEquipment` also tell when a known field has no effect for the selected standard or

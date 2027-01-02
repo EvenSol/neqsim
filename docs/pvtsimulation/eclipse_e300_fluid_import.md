@@ -87,6 +87,11 @@ The same rules apply to replicated named fluids. A slash terminates an array
 whether it appears after the last value or on a separate line. Consecutive
 keywords need no blank separator.
 
+E300 has no switch for volume correction: a simulator always applies the shifts
+in the file. For a fluid with `useVolumeCorrection(false)` the writer therefore
+exports zero shifts, and a comment above `SSHIFT` says why. The file then gives
+the same densities as the NeqSim fluid.
+
 ### Persistent PR `OMEGAB` coefficients
 
 Use **`EclipseFluidReadWrite.readWithPrOmegaB(path)`** to opt into applying each
@@ -423,6 +428,21 @@ Two viscosity correlation options are supported:
 
 - **LBC** (Lorentz-Bray-Clark): Specified via the `LBCCOEF` keyword with 5 coefficients for the dense-fluid contribution
 - **Pedersen** (PFCT): Activated by the `PEDERSEN` keyword flag; uses the corresponding states principle
+
+The writer cannot put other viscosity settings in the file. It logs a warning and
+writes a `-- WARNING` comment when one is lost:
+
+- Another viscosity model, for example `friction theory`. Select `LBC` or `PFCT`
+  before the export, because a fluid read from the file uses another model.
+- Tuned correction factors of the Pedersen model
+  (`setCspViscosityCorrectionFactors`).
+
+A fluid where no viscosity model is selected uses `PFCT-Heavy-Oil`. It is exported as
+`PEDERSEN` and read back as `PFCT`, and a `-- NOTE` comment says so. The two are
+close for light oil but not for heavy oil. In two invented fluids at 107 °C and
+400 bara the viscosity changed from 0.404 to 0.405 cP and from 20.6 to 11.5 cP.
+Select `PFCT` or `LBC` on all phases before the export, and compare viscosities
+before the file is used.
 
 ### Viscosity-only critical volumes (`VCRITVIS`)
 

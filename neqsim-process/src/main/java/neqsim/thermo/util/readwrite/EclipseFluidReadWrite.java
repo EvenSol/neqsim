@@ -15,15 +15,22 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import neqsim.physicalproperties.PhysicalPropertyHandler;
 import neqsim.physicalproperties.methods.commonphasephysicalproperties.viscosity.LBCViscosityMethod;
+import neqsim.physicalproperties.methods.commonphasephysicalproperties.viscosity.PFCTViscosityMethodHeavyOil;
+import neqsim.physicalproperties.system.PhysicalProperties;
+import neqsim.physicalproperties.system.PhysicalPropertyModel;
 import neqsim.thermo.ThermodynamicConstantsInterface;
 import neqsim.thermo.component.ComponentEos;
 import neqsim.thermo.component.ComponentEosInterface;
 import neqsim.thermo.component.ComponentInterface;
 import neqsim.thermo.component.ComponentPR;
+import neqsim.thermo.phase.Phase;
 import neqsim.thermo.phase.PhaseEosInterface;
 import neqsim.thermo.phase.PhaseInterface;
 import neqsim.thermo.phase.PhaseType;
@@ -1830,7 +1837,8 @@ public class EclipseFluidReadWrite {
     writer.write("/\n");
 
     // Volume shift (dimensionless)
-    writer.write("-- Volume Translation\n");
+    writer.write(usesVolumeCorrection(fluid) ? "-- Volume Translation\n"
+        : "-- Volume Translation: zero, because volume correction is off in the exported NeqSim fluid\n");
     writer.write("SSHIFT\n");
     for (int i = 0; i < nComps; i++) {
       writer.write(String.format(java.util.Locale.US, "   %.6f", shifts[i]) + "\n");
@@ -1882,9 +1890,19 @@ public class EclipseFluidReadWrite {
     }
     writer.write("/\n");
 
+    // An E300 file can only select LBC or Pedersen. Anything else must not disappear without a trace.
+    for (String loss : findViscosityLosses(fluid)) {
+      logger.warn("E300 export: {}", loss);
+      writer.write("-- WARNING: " + loss + "\n");
+    }
+
     // Check if PFCT (Pedersen) viscosity model is used
     if (isPFCTViscosityModelActive(fluid)) {
       writer.write("-- Viscosity correlation\n");
+      if (isHeavyOilPedersenActive(fluid)) {
+        writer
+            .write("-- NOTE: NeqSim used PFCT-Heavy-Oil. PEDERSEN is read back as PFCT, which differs for heavy oil\n");
+      }
       writer.write("PEDERSEN\n");
     }
 
@@ -1913,11 +1931,19 @@ public class EclipseFluidReadWrite {
    * Resolve both shift records before opening the output file. Fresh TBP fractions may lack initialized cubic EOS
    * parameters. Retry once on a copy so the export does not reset a caller's phase state.
    *
+   * <p>
+   * E300 has no switch for volume correction: a simulator always applies the shifts in the file. A fluid with volume
+   * correction off therefore gets zero shifts, which give its untranslated densities.
+   * </p>
+   *
    * @param fluid source fluid
    * @return one finite dimensionless shift per component
    */
   private static double[] exportVolumeShifts(SystemInterface fluid) {
     double[] shifts = new double[fluid.getNumberOfComponents()];
+    if (!usesVolumeCorrection(fluid)) {
+      return shifts;
+    }
     SystemInterface source = fluid;
     for (int i = 0; i < shifts.length; i++) {
       shifts[i] = getDimensionlessVolumeShift(source, i);
@@ -1932,6 +1958,16 @@ public class EclipseFluidReadWrite {
       }
     }
     return shifts;
+  }
+
+  /**
+   * Checks if the fluid adds the volume translation to the molar volume of the equation of state.
+   *
+   * @param fluid source fluid
+   * @return true if volume correction is on
+   */
+  private static boolean usesVolumeCorrection(SystemInterface fluid) {
+    return fluid.getPhase(0).useVolumeCorrection();
   }
 
   /**
@@ -1959,6 +1995,84 @@ public class EclipseFluidReadWrite {
       return component.getVolumeCorrectionConst();
     }
     return component.getVolumeCorrection() / covolume;
+  }
+
+  /**
+   * Describes each viscosity setting of the fluid that an E300 file cannot hold.
+   *
+   * <p>
+   * A phase keeps one viscosity model for gas and one for oil, and only the one for its present type is visible. The
+   * search therefore visits both types, on a copy so that the phases of the caller are not changed. A model is lost
+   * when it is not LBC, not Pedersen, and not the model that NeqSim selects by itself for the same phase. The last
+   * condition leaves out, for example, the water model of an aqueous phase, which a fluid read from the file gets too.
+   * </p>
+   *
+   * @param fluid fluid to export
+   * @return one sentence for each kind of loss, empty when the file holds all viscosity settings
+   */
+  private static Set<String> findViscosityLosses(SystemInterface fluid) {
+    Set<String> losses = new LinkedHashSet<>();
+    SystemInterface copy = fluid.clone();
+    for (int p = 0; p < copy.getMaxNumberOfPhases(); p++) {
+      PhaseInterface phase = copy.getPhase(p);
+      // Without a property handler, no viscosity model has been selected for this phase.
+      if (phase == null || (phase instanceof Phase && ((Phase) phase).physicalPropertyHandler == null)) {
+        continue;
+      }
+      for (PhaseType type : new PhaseType[] {phase.getType(), PhaseType.GAS, PhaseType.OIL}) {
+        phase.setType(type);
+        PhysicalProperties properties = phase.getPhysicalProperties();
+        if (properties.isPFCTViscosityModel()) {
+          if (hasTunedPedersenFactors(properties)) {
+            losses.add("the tuned correction factors of the Pedersen viscosity model are not in this file, "
+                + "so viscosities differ from the NeqSim fluid");
+          }
+        } else if (!properties.isLBCViscosityModel() && !isDefaultViscosityModel(phase, properties)) {
+          losses.add("viscosity model " + properties.getViscosityModel().getClass().getSimpleName()
+              + " has no E300 keyword, so viscosities differ from the NeqSim fluid; select LBC or PFCT before export");
+        }
+      }
+    }
+    return losses;
+  }
+
+  /**
+   * Checks if a phase has the viscosity model that NeqSim selects when the user selects none.
+   *
+   * @param phase phase to check
+   * @param properties physical properties of the phase for its present type
+   * @return true if the model is the default for this phase type and composition
+   */
+  private static boolean isDefaultViscosityModel(PhaseInterface phase, PhysicalProperties properties) {
+    PhysicalPropertyHandler defaults = new PhysicalPropertyHandler();
+    defaults.setPhysicalProperties(phase, PhysicalPropertyModel.DEFAULT);
+    return defaults.getPhysicalProperties(phase).getViscosityModel().getClass() == properties.getViscosityModel()
+        .getClass();
+  }
+
+  /**
+   * Checks if the heavy oil variant of the Pedersen model, which is the NeqSim default, is active on any phase.
+   *
+   * @param fluid fluid to export
+   * @return true if a phase uses the heavy oil variant
+   */
+  private static boolean isHeavyOilPedersenActive(SystemInterface fluid) {
+    for (int p = 0; p < fluid.getMaxNumberOfPhases(); p++) {
+      if (fluid.getPhase(p).getPhysicalProperties().getViscosityModel() instanceof PFCTViscosityMethodHeavyOil) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Checks if a Pedersen viscosity model has correction factors other than one.
+   *
+   * @param properties physical properties with a Pedersen viscosity model
+   * @return true if at least one factor is tuned
+   */
+  private static boolean hasTunedPedersenFactors(PhysicalProperties properties) {
+    return Arrays.stream(properties.getCspViscosityCorrectionFactors()).anyMatch(factor -> factor != 1.0);
   }
 
   /**

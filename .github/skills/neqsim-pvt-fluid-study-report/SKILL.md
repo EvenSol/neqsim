@@ -2,7 +2,7 @@
 name: neqsim-pvt-fluid-study-report
 version: "1.0.0"
 description: "Executes a professional PVT and fluid characterization study report from samples and laboratory analyses to final EOS model, ALL effective parameters and verified E300 file. USE WHEN: a complete PVT report, sample QC, recombination, heavy-end characterization, calibration/hold-out validation, full parameter/BIP documentation, E300 handover or neqsim pvt-study workflow is requested."
-last_verified: "2026-12-13"
+last_verified: "2027-01-02"
 requires:
   python_packages: [python-docx, matplotlib, pyyaml, jpype1]
 ---
@@ -144,7 +144,10 @@ OmegaB-preserving reader when required. Audit component order, fractions,
 critical properties, units, alpha/EOS convention, volume shifts, BIPs and active
 coefficient coverage. Fresh-process replay must recompute relevant properties
 without restoring missing values from the native source. Show export-induced
-differences separately from laboratory residuals. Shared writer/reader behavior
+differences separately from laboratory residuals. Search the file for
+`-- WARNING` and `-- NOTE` comments: the writer uses them for viscosity settings
+that E300 cannot hold, such as `friction theory`, tuned Pedersen factors or the
+default `PFCT-Heavy-Oil`. Select `LBC` or `PFCT` on all phases before the export. Shared writer/reader behavior
 does not independently establish target-simulator compatibility.
 
 ## Reporting and visual acceptance

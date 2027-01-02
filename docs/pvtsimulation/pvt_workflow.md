@@ -100,8 +100,34 @@ The current `PVTRegression` methods accept the following quantities:
 | `addDLEData` | pressure in bar, solution GOR in Sm³/Sm³, oil FVF in m³/Sm³, oil density in kg/m³, temperature in K |
 | `addSeparatorData` | GOR in Sm³/Sm³, oil FVF, API gravity, separator pressure in bar, separator temperature in K, reservoir temperature in K |
 | `addViscosityData` | pressure in bara, dynamic viscosity in Pa s, temperature in K, and phase name `gas`, `oil`, `liquid`, `aqueous`, or `water` |
+| `addSaturationPressureData` | measured pressure in bara, temperature in K, explicit `SaturationPointType.BUBBLE_POINT` or `DEW_POINT` |
+| `addSeparatorTrainData` | ordered stage pressures in bara, stage temperatures in K, stage GORs in Sm³/m³, total reservoir Bo in m³/m³, stock-tank oil density in kg/m³, initial reservoir oil pressure in bara and temperature in K |
 
-These five data-ingestion methods define the current regression target surface.
+The saturation target uses the existing bubble/dew pressure flash at the stated temperature.
+The measured pressure is the starting guess, not a fallback answer: a solver failure
+or nonfinite result is an evaluation error.
+
+The connected separator-train target uses the native sequential separator test rather
+than several independent single-stage registrations. The initial fluid must be dry oil
+without free gas or aqueous phase; only a negligible incipient gas fraction (up to 1e-6)
+is accepted at saturation. Stage pressures must be nonincreasing and no stage may lose
+all its oil. Each stage's gas is expressed at 288.15 K and 1.01325 bara with the standard
+stream convention (Z = 1), divided by the final stock-tank oil volume. Oil from a stage
+feeds the next stage, and the last oil is flashed to stock-tank conditions. Include those
+conditions as a listed stage if tank gas is itself a GOR observation. Total Bo divides
+the initial reservoir oil volume by that same final oil volume; oil volumes use the
+configured density correction. Stock-tank density is also a fitted observable.
+The seven-argument registration uses a fixed starting pressure. For a saturated-oil
+test, pass the additional boolean argument `true`: the specified pressure becomes the
+initial bubble-pressure guess and each trial uses its own calculated bubble pressure
+at the reservoir temperature. This prevents free gas at a fixed measured pressure
+from contaminating a saturated-oil volume comparison.
+Trial results are cached in the registered experiment, as with depletion. The existing
+single-stage `addSeparatorData` path remains unchanged.
+
+The [synthetic saturation and separator train tests](../../neqsim-process/src/test/java/neqsim/pvtsimulation/regression/PVTRegressionSaturationTrainTest.java)
+check recovery of a known methane-heavy BIP, explicit dew pressure, and agreement with
+direct stage-by-stage flashes. This is not measured-fluid or commercial-simulator qualification.
 
 Each `addCVDData` or `addDLEData` call registers one complete **isothermal depletion
 experiment**, with its original nonincreasing pressure schedule in bara. Do not
@@ -130,13 +156,15 @@ five-entry depletion observations are rejected. The existing experiment solvers
 and their physical qualification limits remain applicable; matching the direct
 full protocol establishes numerical identity, not agreement with measured PVT data.
 
-`ExperimentType.SATURATION_PRESSURE` and `ExperimentType.SWELLING` are reserved
-identifiers; `PVTRegression` has no ingestion method or complete experimental
-protocol for either. Calling `PVTRegressionFunction.calcValue(...)` with those
-types throws `UnsupportedOperationException` before fluid cloning, parameter
-application or thermodynamic work. Enum presence and experiment weights do not
-enable an unsupported target. Saturation-pressure and swelling **simulation**
-APIs are separate from regression support.
+`ExperimentType.SWELLING` is still reserved: its evaluator throws
+`UnsupportedOperationException` before cloning a fluid or doing thermodynamic work.
+Enum presence and experiment weights do not enable unsupported targets.
+Direct saturation observations use four entries (pressure guess, temperature, ordinal,
+property 0 for bubble or 1 for dew). For a connected train, register using
+`registerSeparatorTrain(stagePressures, stageTemperatures, reservoirPressure, reservoirTemperature)`.
+A five-entry observation contains reservoir pressure, reservoir temperature, the
+`SEPARATOR_TRAIN` ordinal, observable index (stage GORs in order, then Bo, then density),
+and the returned registration index. Existing enum ordinals 0–6 are unchanged.
 
 A direct Levenberg–Marquardt sample containing an unsupported target also throws
 when its objective is evaluated. It must not be interpreted as a zero prediction
@@ -177,11 +205,11 @@ importance of each data type. `setExperimentWeight`, `setMaxIterations`, `setTol
 `setVerbose` configure the current framework. `runRegression()` rejects an empty parameter set
 and a run with no experimental data.
 
-DLE Rs, Bo and oil density, and separator GOR and Bo, use the sample standard deviation
+DLE Rs, Bo and oil density, separator GOR and Bo, saturation pressure and connected separator-train observables use the sample standard deviation
 $\sigma = \max(0.01|y|, 0.001)/w$, where $y$ is the observed value in the documented
 input units and $w$ is the experiment weight. The absolute floor keeps zero and near-zero
 observations finite. Above that floor, equal relative errors contribute equally across
-these properties. Previously, all five observables used the same absolute standard
+these properties. Previously, the five DLE and single-stage separator observables used the same absolute standard
 deviation, so large numerical values such as density dominated Bo. CCE, CVD and viscosity
 sample scaling is unchanged. This one-percent scale is a default fitting convention,
 not a statement of laboratory uncertainty.

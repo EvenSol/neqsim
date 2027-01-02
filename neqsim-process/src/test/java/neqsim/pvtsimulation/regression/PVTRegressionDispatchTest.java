@@ -37,6 +37,12 @@ class PVTRegressionDispatchTest {
         : new double[] {20.0, 353.15, type.ordinal(), property};
     switch (type) {
     case SATURATION_PRESSURE:
+      double saturation = function.calcValue(new double[] {100.0, 353.15, type.ordinal(), 0});
+      assertTrue(Double.isFinite(saturation) && saturation > 0.0);
+      break;
+    case SEPARATOR_TRAIN:
+      assertThrows(IllegalArgumentException.class, () -> function.calcValue(values));
+      break;
     case SWELLING:
       UnsupportedOperationException failure = assertThrows(UnsupportedOperationException.class,
           () -> function.calcValue(values));
@@ -62,7 +68,7 @@ class PVTRegressionDispatchTest {
    * @param ordinal malformed target ordinal
    */
   @ParameterizedTest
-  @ValueSource(doubles = {-1.0, 0.5, 7.0, Double.NaN, Double.POSITIVE_INFINITY})
+  @ValueSource(doubles = {-1.0, 0.5, 8.0, Double.NaN, Double.POSITIVE_INFINITY})
   void rejectsMalformedExperimentOrdinals(double ordinal) {
     assertThrows(IllegalArgumentException.class,
         () -> createFunction().calcValue(new double[] {100.0, 353.15, ordinal, 0.0}));
@@ -83,7 +89,7 @@ class PVTRegressionDispatchTest {
    * @param type unsupported regression target
    */
   @ParameterizedTest
-  @EnumSource(value = ExperimentType.class, names = {"SATURATION_PRESSURE", "SWELLING"})
+  @EnumSource(value = ExperimentType.class, names = {"SWELLING"})
   void optimizerPropagatesUnsupportedTargetAndClearsPreviousSuccess(ExperimentType type) {
     LevenbergMarquardt optimizer = new LevenbergMarquardt();
     SampleValue supported = new SampleValue(1.0, 0.1, new double[] {0.0});

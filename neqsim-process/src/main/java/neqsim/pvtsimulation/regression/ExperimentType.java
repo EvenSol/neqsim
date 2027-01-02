@@ -2,7 +2,7 @@ package neqsim.pvtsimulation.regression;
 
 /**
  * PVT experiment identifiers, including reserved protocols without regression implementations. Evaluator and
- * data-ingestion support currently cover CCE, CVD, DLE, separator and viscosity targets.
+ * data-ingestion support cover CCE, CVD, DLE, separator, viscosity, saturation pressure and separator trains.
  *
  * @author ESOL
  * @version 1.0
@@ -34,12 +34,15 @@ public enum ExperimentType {
   VISCOSITY,
 
   /**
-   * Reserved saturation-pressure target; regression data ingestion and evaluation are not implemented.
+   * Bubble- or dew-point saturation pressure.
    */
   SATURATION_PRESSURE,
 
   /**
    * Reserved swelling target; regression data ingestion and evaluation are not implemented.
    */
-  SWELLING
+  SWELLING,
+
+  /** Connected separator train with one stock-tank basis. Appended to preserve existing ordinals. */
+  SEPARATOR_TRAIN
 }

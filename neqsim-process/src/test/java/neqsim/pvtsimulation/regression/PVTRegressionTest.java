@@ -350,7 +350,15 @@ public class PVTRegressionTest {
 
   @Test
   public void testExperimentTypeEnum() {
-    assertEquals(7, ExperimentType.values().length);
+    assertEquals(8, ExperimentType.values().length);
+    assertEquals(0, ExperimentType.CCE.ordinal());
+    assertEquals(1, ExperimentType.CVD.ordinal());
+    assertEquals(2, ExperimentType.DLE.ordinal());
+    assertEquals(3, ExperimentType.SEPARATOR.ordinal());
+    assertEquals(4, ExperimentType.VISCOSITY.ordinal());
+    assertEquals(5, ExperimentType.SATURATION_PRESSURE.ordinal());
+    assertEquals(6, ExperimentType.SWELLING.ordinal());
+    assertEquals(7, ExperimentType.SEPARATOR_TRAIN.ordinal());
     assertEquals(ExperimentType.CCE, ExperimentType.valueOf("CCE"));
     assertEquals(ExperimentType.CVD, ExperimentType.valueOf("CVD"));
     assertEquals(ExperimentType.DLE, ExperimentType.valueOf("DLE"));

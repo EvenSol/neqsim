@@ -12,6 +12,7 @@ import neqsim.pvtsimulation.simulation.ConstantMassExpansion;
 import neqsim.pvtsimulation.simulation.ConstantVolumeDepletion;
 import neqsim.pvtsimulation.simulation.DifferentialLiberation;
 import neqsim.pvtsimulation.simulation.SeparatorTest;
+import neqsim.pvtsimulation.simulation.SaturationPointType;
 import neqsim.statistics.parameterfitting.SampleSet;
 import neqsim.statistics.parameterfitting.SampleValue;
 import neqsim.statistics.parameterfitting.nonlinearparameterfitting.LevenbergMarquardt;
@@ -22,7 +23,8 @@ import neqsim.thermo.system.SystemInterface;
  *
  * <p>
  * This class provides a comprehensive framework for tuning equation of state parameters to match experimental PVT data.
- * It supports multi-objective regression fitting CCE, CVD, DLE, and separator test data simultaneously.
+ * It supports multi-objective regression fitting CCE, CVD, DLE, separator, saturation pressure, separator train and
+ * viscosity data simultaneously.
  * </p>
  *
  * <p>
@@ -58,6 +60,8 @@ public class PVTRegression {
   private List<DepletionRegistration> dleExperiments = new ArrayList<>();
   private List<SeparatorDataPoint> separatorData = new ArrayList<>();
   private List<ViscosityDataPoint> viscosityData = new ArrayList<>();
+  private List<double[]> saturationData = new ArrayList<>();
+  private List<SeparatorTrainData> separatorTrainData = new ArrayList<>();
 
   // Regression parameters
   private List<RegressionParameterConfig> regressionParameters = new ArrayList<>();
@@ -88,6 +92,8 @@ public class PVTRegression {
     experimentWeights.put(ExperimentType.DLE, 1.0);
     experimentWeights.put(ExperimentType.SEPARATOR, 1.0);
     experimentWeights.put(ExperimentType.VISCOSITY, 0.5);
+    experimentWeights.put(ExperimentType.SATURATION_PRESSURE, 1.0);
+    experimentWeights.put(ExperimentType.SEPARATOR_TRAIN, 1.0);
   }
 
   /**
@@ -170,6 +176,89 @@ public class PVTRegression {
       double separatorTemperature, double reservoirTemperature) {
     separatorData.add(
         new SeparatorDataPoint(gor, bo, apiGravity, separatorPressure, separatorTemperature, reservoirTemperature));
+  }
+
+  /**
+   * Add one measured bubble or dew point at a stated temperature.
+   *
+   * @param pressureBara observed saturation pressure in bara, also used as the solver starting guess
+   * @param temperatureK experiment temperature in K
+   * @param bubbleOrDew explicit bubble or dew point type (not a search outcome of OTHER or NOT_FOUND)
+   */
+  public void addSaturationPressureData(double pressureBara, double temperatureK, SaturationPointType bubbleOrDew) {
+    SeparatorTrainExperiment.requirePositive(pressureBara, "measured saturation pressure");
+    SeparatorTrainExperiment.requirePositive(temperatureK, "saturation temperature");
+    if (bubbleOrDew != SaturationPointType.BUBBLE_POINT && bubbleOrDew != SaturationPointType.DEW_POINT) {
+      throw new IllegalArgumentException("Saturation target must be BUBBLE_POINT or DEW_POINT");
+    }
+    saturationData.add(new double[] {pressureBara, temperatureK, ExperimentType.SATURATION_PRESSURE.ordinal(),
+        bubbleOrDew == SaturationPointType.BUBBLE_POINT ? 0 : 1});
+  }
+
+  /**
+   * Add a connected dry-oil separator experiment. Each stage receives the oil from the previous stage. Every stage GOR
+   * is on the same final stock-tank basis (288.15 K, 1.01325 bara); gas uses the native standard-stream convention with
+   * Z = 1. Tank gas released after the last listed stage is not included in a listed stage GOR. Include the stock tank
+   * as a stage if its gas rate is an observation. The reservoir condition must be oil without free gas or aqueous
+   * phase. The total Bo uses the reservoir oil volume divided by the final stock-tank oil volume.
+   *
+   * @param stagePressures ordered stage pressures in bara (nonincreasing)
+   * @param stageTemperatures corresponding temperatures in K
+   * @param stageGor measured stage gas volume per final stock-tank oil volume in Sm3/m3
+   * @param totalBo measured reservoir oil volume per final stock-tank oil volume in m3/m3
+   * @param stockTankDensity measured final oil density in kg/m3
+   * @param reservoirPressure actual starting reservoir or saturation pressure in bara
+   * @param reservoirTemperature actual starting oil temperature in K
+   */
+  public void addSeparatorTrainData(double[] stagePressures, double[] stageTemperatures, double[] stageGor,
+      double totalBo, double stockTankDensity, double reservoirPressure, double reservoirTemperature) {
+    addSeparatorTrainData(stagePressures, stageTemperatures, stageGor, totalBo, stockTankDensity, reservoirPressure,
+        reservoirTemperature, false);
+  }
+
+  /**
+   * Add a connected separator test with an explicit starting-volume basis. Use bubble-point mode for saturated oil
+   * laboratory Bo rather than treating a measured saturation pressure as a fixed pressure in every trial.
+   *
+   * @param stagePressures ordered stage pressures in bara
+   * @param stageTemperatures stage temperatures in K
+   * @param stageGor stage gas volume per final stock-tank oil volume in Sm3/m3
+   * @param totalBo reservoir oil volume per final stock-tank oil volume in m3/m3
+   * @param stockTankDensity final oil density in kg/m3
+   * @param reservoirPressure fixed reservoir pressure or initial bubble-pressure guess in bara
+   * @param reservoirTemperature reservoir temperature in K
+   * @param atBubblePoint true to recompute the initial bubble pressure for every trial, false for fixed reservoir P/T
+   */
+  public void addSeparatorTrainData(double[] stagePressures, double[] stageTemperatures, double[] stageGor,
+      double totalBo, double stockTankDensity, double reservoirPressure, double reservoirTemperature,
+      boolean atBubblePoint) {
+    SeparatorTrainExperiment.validateConditions(stagePressures, stageTemperatures, reservoirPressure,
+        reservoirTemperature);
+    SeparatorTrainExperiment.requirePositive(totalBo, "total Bo");
+    SeparatorTrainExperiment.requirePositive(stockTankDensity, "stock-tank oil density");
+    if (stageGor == null || stageGor.length != stagePressures.length) {
+      throw new IllegalArgumentException("Separator train requires a GOR observation per listed stage");
+    }
+    for (double value : stageGor) {
+      if (!Double.isFinite(value) || value < 0) {
+        throw new IllegalArgumentException("Separator train GOR must be finite and nonnegative");
+      }
+    }
+    double[] observations = java.util.Arrays.copyOf(stageGor, stageGor.length + 2);
+    observations[stageGor.length] = totalBo;
+    observations[stageGor.length + 1] = stockTankDensity;
+    separatorTrainData.add(new SeparatorTrainData(stagePressures.clone(), stageTemperatures.clone(), observations,
+        reservoirPressure, reservoirTemperature, atBubblePoint));
+  }
+
+  /**
+   * One immutable private separator protocol with defensively copied input arrays.
+   *
+   * @author Even Solbraa
+   * @version 1.0
+   */
+  private record SeparatorTrainData(double[] pressures, double[] temperatures, double[] observations,
+      double reservoirPressure, double reservoirTemperature, boolean atBubblePoint) {
   }
 
   /**
@@ -281,7 +370,7 @@ public class PVTRegression {
     }
 
     if (cceData.isEmpty() && cvdData.isEmpty() && dleData.isEmpty() && separatorData.isEmpty()
-        && viscosityData.isEmpty()) {
+        && viscosityData.isEmpty() && saturationData.isEmpty() && separatorTrainData.isEmpty()) {
       throw new IllegalStateException("No experimental data provided");
     }
 
@@ -289,6 +378,8 @@ public class PVTRegression {
       logger.info("Starting PVT regression with {} parameters", regressionParameters.size());
       logger.info("Data points: CCE={}, CVD={}, DLE={}, Separator={}, Viscosity={}", cceData.size(), cvdData.size(),
           dleData.size(), separatorData.size(), viscosityData.size());
+      logger.info("Additional data: saturation pressures={}, separator trains={}", saturationData.size(),
+          separatorTrainData.size());
     }
 
     // Create sample set for Levenberg-Marquardt
@@ -301,6 +392,8 @@ public class PVTRegression {
     addDLESamples(sampleList, function);
     addSeparatorSamples(sampleList, function);
     addViscositySamples(sampleList, function);
+    addSaturationSamples(sampleList, function);
+    addSeparatorTrainSamples(sampleList, function);
 
     SampleSet sampleSet = new SampleSet(sampleList);
 
@@ -507,6 +600,67 @@ public class PVTRegression {
   }
 
   /**
+   * Add saturation observations with the same relative-error weighting as separator data.
+   *
+   * @param sampleList destination optimizer samples
+   * @param function prototype to clone
+   */
+  private void addSaturationSamples(ArrayList<SampleValue> sampleList, PVTRegressionFunction function) {
+    double weight = experimentWeights.getOrDefault(ExperimentType.SATURATION_PRESSURE, 1.0);
+    for (double[] observation : saturationData) {
+      SampleValue sample = new SampleValue(observation[0], relativeStandardDeviation(observation[0], weight),
+          observation.clone());
+      sample.setFunction(function.clone());
+      sampleList.add(sample);
+    }
+  }
+
+  /**
+   * Add full-train observations referencing a single registered trial protocol.
+   *
+   * @param sampleList destination optimizer samples
+   * @param function prototype to clone
+   */
+  private void addSeparatorTrainSamples(ArrayList<SampleValue> sampleList, PVTRegressionFunction function) {
+    double weight = experimentWeights.getOrDefault(ExperimentType.SEPARATOR_TRAIN, 1.0);
+    for (SeparatorTrainData train : separatorTrainData) {
+      int index = function.registerSeparatorTrain(train.pressures(), train.temperatures(), train.reservoirPressure(),
+          train.reservoirTemperature(), train.atBubblePoint());
+      for (int property = 0; property < train.observations().length; property++) {
+        double observed = train.observations()[property];
+        double[] values = {train.reservoirPressure(), train.reservoirTemperature(),
+            ExperimentType.SEPARATOR_TRAIN.ordinal(), property, index};
+        SampleValue sample = new SampleValue(observed, relativeStandardDeviation(observed, weight), values);
+        sample.setFunction(function.clone());
+        sampleList.add(sample);
+      }
+    }
+  }
+
+  /**
+   * Calculate mean squared relative residuals for the new protocols using the exact optimizer sample definitions.
+   *
+   * @param type saturation pressure or connected separator train
+   * @return mean squared relative deviation, with the one-percent uncertainty floor for near-zero GOR
+   */
+  private double calculateAdditionalObjective(ExperimentType type) {
+    PVTRegressionFunction function = new PVTRegressionFunction(tunedFluid, new ArrayList<>(), experimentWeights);
+    ArrayList<SampleValue> samples = new ArrayList<>();
+    if (type == ExperimentType.SATURATION_PRESSURE) {
+      addSaturationSamples(samples, function);
+    } else {
+      addSeparatorTrainSamples(samples, function);
+    }
+    double objective = 0.0;
+    for (SampleValue sample : samples) {
+      double observed = sample.getSampleValue();
+      double calculated = sample.getFunction().calcValue(sample.getDependentValues());
+      objective += Math.pow((calculated - observed) / Math.max(Math.abs(observed), 0.1), 2);
+    }
+    return objective / samples.size();
+  }
+
+  /**
    * Apply optimized parameters to the tuned fluid.
    *
    * @param optimizedParams the optimized parameter values in regression parameter order
@@ -548,6 +702,13 @@ public class PVTRegression {
       objectives.put(ExperimentType.VISCOSITY, calculateViscosityObjective());
     }
 
+    if (!saturationData.isEmpty()) {
+      objectives.put(ExperimentType.SATURATION_PRESSURE,
+          calculateAdditionalObjective(ExperimentType.SATURATION_PRESSURE));
+    }
+    if (!separatorTrainData.isEmpty()) {
+      objectives.put(ExperimentType.SEPARATOR_TRAIN, calculateAdditionalObjective(ExperimentType.SEPARATOR_TRAIN));
+    }
     return objectives;
   }
 
@@ -801,6 +962,8 @@ public class PVTRegression {
     dleExperiments.clear();
     separatorData.clear();
     viscosityData.clear();
+    saturationData.clear();
+    separatorTrainData.clear();
   }
 
   /**

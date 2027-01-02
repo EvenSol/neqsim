@@ -9,6 +9,8 @@ import neqsim.pvtsimulation.simulation.ConstantVolumeDepletion;
 import neqsim.pvtsimulation.simulation.DifferentialLiberation;
 import neqsim.statistics.parameterfitting.nonlinearparameterfitting.LevenbergMarquardtFunction;
 import neqsim.thermo.system.SystemInterface;
+import neqsim.thermodynamicoperations.ThermodynamicOperations;
+import neqsim.util.exception.IsNaNException;
 
 /**
  * Objective function for PVT regression using Levenberg-Marquardt optimization.
@@ -26,6 +28,7 @@ public class PVTRegressionFunction extends LevenbergMarquardtFunction {
   private List<RegressionParameterConfig> parameterConfigs;
   private EnumMap<ExperimentType, Double> experimentWeights;
   private List<DepletionExperiment> depletionExperiments = new ArrayList<>();
+  private List<SeparatorTrainExperiment> separatorTrains = new ArrayList<>();
 
   /**
    * Create a PVT regression function.
@@ -60,6 +63,7 @@ public class PVTRegressionFunction extends LevenbergMarquardtFunction {
     cloned.experimentWeights = new EnumMap<>(experimentWeights);
     // Protocols own immutable model snapshots and synchronized caches; observation clones share their results.
     cloned.depletionExperiments = new ArrayList<>(depletionExperiments);
+    cloned.separatorTrains = new ArrayList<>(separatorTrains);
     if (this.params != null) {
       cloned.params = new double[this.params.length];
       System.arraycopy(this.params, 0, cloned.params, 0, this.params.length);
@@ -96,6 +100,37 @@ public class PVTRegressionFunction extends LevenbergMarquardtFunction {
   }
 
   /**
+   * Register a connected separator protocol before cloning its observation functions.
+   *
+   * @param pressures stage pressures in bara
+   * @param temperatures stage temperatures in K
+   * @param reservoirPressure initial oil pressure in bara
+   * @param reservoirTemperature initial oil temperature in K
+   * @return separator-train registration index
+   */
+  public int registerSeparatorTrain(double[] pressures, double[] temperatures, double reservoirPressure,
+      double reservoirTemperature) {
+    return registerSeparatorTrain(pressures, temperatures, reservoirPressure, reservoirTemperature, false);
+  }
+
+  /**
+   * Register a connected separator protocol with explicit reservoir-volume reference basis.
+   *
+   * @param pressures stage pressures in bara
+   * @param temperatures stage temperatures in K
+   * @param reservoirPressure fixed initial pressure, or bubble-point starting guess, in bara
+   * @param reservoirTemperature initial oil temperature in K
+   * @param atBubblePoint true to recalculate the initial saturation pressure for each trial
+   * @return separator-train registration index
+   */
+  public int registerSeparatorTrain(double[] pressures, double[] temperatures, double reservoirPressure,
+      double reservoirTemperature, boolean atBubblePoint) {
+    separatorTrains.add(new SeparatorTrainExperiment(pressures, temperatures, reservoirPressure, reservoirTemperature,
+        atBubblePoint, baseFluid, parameterConfigs));
+    return separatorTrains.size() - 1;
+  }
+
+  /**
    * Calculate the value for a given experimental data point.
    *
    * <p>
@@ -110,6 +145,9 @@ public class PVTRegressionFunction extends LevenbergMarquardtFunction {
    * </ul>
    * Four-entry CVD/DLE arrays explicitly describe independent single-pressure experiments for compatibility; use a
    * registered six-entry observation for a full depletion history. Five-entry depletion observations are invalid.
+   * Saturation pressure uses property index 0 (bubble) or 1 (dew), with pressure as a starting guess. Separator trains
+   * use five entries: reservoir pressure and temperature, experiment ordinal, observable index (stage GORs followed by
+   * Bo and stock-tank density), and registered train identity.
    *
    * @param dependentValues array of dependent values for this data point
    * @return calculated value for a supported regression target
@@ -131,6 +169,22 @@ public class PVTRegressionFunction extends LevenbergMarquardtFunction {
       }
       return depletionExperiments.get(experiment).value(experimentType, dependentValues[0], dependentValues[1], row,
           property, params);
+    }
+
+    if (experimentType == ExperimentType.SEPARATOR_TRAIN) {
+      if (dependentValues.length != 5) {
+        throw new IllegalArgumentException("Separator train observations require five protocol entries");
+      }
+      int experiment = exactIndex(dependentValues[4], "experiment");
+      int property = exactIndex(dependentValues[3], "property");
+      if (experiment >= separatorTrains.size()) {
+        throw new IllegalArgumentException("Unknown separator train index: " + experiment);
+      }
+      return separatorTrains.get(experiment).value(dependentValues[0], dependentValues[1], property, params);
+    }
+    if (experimentType == ExperimentType.SATURATION_PRESSURE
+        && (dependentValues.length != 4 || (dependentValues[3] != 0.0 && dependentValues[3] != 1.0))) {
+      throw new IllegalArgumentException("Saturation pressure needs four entries and a bubble (0) or dew (1) target");
     }
 
     // Apply current parameters to a cloned fluid
@@ -158,6 +212,8 @@ public class PVTRegressionFunction extends LevenbergMarquardtFunction {
     case SEPARATOR:
       double reservoirTemperature = dependentValues.length > 4 ? dependentValues[4] : temperature;
       return calculateSeparatorValue(tunedFluid, pressure, temperature, propertyIndex, reservoirTemperature);
+    case SATURATION_PRESSURE:
+      return calculateSaturationPressure(tunedFluid, pressure, temperature, propertyIndex);
     case VISCOSITY:
       return calculateViscosityValue(tunedFluid, pressure, temperature, propertyIndex);
     default:
@@ -175,7 +231,7 @@ public class PVTRegressionFunction extends LevenbergMarquardtFunction {
    */
   private static int exactIndex(double value, String name) {
     if (!Double.isFinite(value) || value < 0.0 || value != Math.rint(value) || value > Integer.MAX_VALUE) {
-      throw new IllegalArgumentException("Invalid depletion " + name + " index: " + value);
+      throw new IllegalArgumentException("Invalid protocol " + name + " index: " + value);
     }
     return (int) value;
   }
@@ -205,11 +261,46 @@ public class PVTRegressionFunction extends LevenbergMarquardtFunction {
     case DLE:
     case SEPARATOR:
     case VISCOSITY:
+    case SATURATION_PRESSURE:
+    case SEPARATOR_TRAIN:
       return type;
     default:
       throw new UnsupportedOperationException("PVT regression target " + type
-          + " is not implemented; supported targets are CCE, CVD, DLE, SEPARATOR and VISCOSITY");
+          + " is not implemented; supported targets are CCE, CVD, DLE, SEPARATOR, VISCOSITY, SATURATION_PRESSURE and SEPARATOR_TRAIN");
     }
+  }
+
+  /**
+   * Evaluate the requested bubble or dew pressure using the native saturation flash.
+   *
+   * @param fluid isolated trial fluid
+   * @param pressure positive finite initial pressure guess in bara
+   * @param temperature temperature in K
+   * @param property 0 for bubble point, 1 for dew point
+   * @return saturation pressure in bara
+   */
+  static double calculateSaturationPressure(SystemInterface fluid, double pressure, double temperature, int property) {
+    SeparatorTrainExperiment.requirePositive(pressure, "saturation pressure guess");
+    SeparatorTrainExperiment.requirePositive(temperature, "saturation temperature");
+    fluid.setPressure(pressure);
+    fluid.setTemperature(temperature);
+    ThermodynamicOperations operations = new ThermodynamicOperations(fluid);
+    try {
+      if (property == 0) {
+        operations.bubblePointPressureFlash();
+      } else {
+        operations.dewPointPressureFlash();
+      }
+    } catch (IsNaNException e) {
+      throw new IllegalStateException(
+          "No " + (property == 0 ? "bubble" : "dew") + " pressure found at " + temperature + " K for the trial fluid",
+          e);
+    }
+    double result = fluid.getPressure();
+    if (!Double.isFinite(result) || result <= 0.0) {
+      throw new IllegalStateException("Nonfinite or nonpositive saturation pressure for the trial fluid");
+    }
+    return result;
   }
 
   /**

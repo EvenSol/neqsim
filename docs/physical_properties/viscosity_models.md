@@ -549,6 +549,13 @@ estimate. The input and output arrays are defensive copies, and overrides remain
 independent after model cloning or compatible-version native serialization.
 Changing the component slate requires a new array; stale counts fail explicitly.
 
+Calling `setViscosityModel("LBC")` keeps the critical volumes and the five
+coefficients that were set before on the same phase, also when another model was
+active in between. If the number of components has changed, the volumes are
+estimated again and a warning is logged. To go back to an untuned LBC model, pass
+the default coefficients listed below to `setLbcParameters` and null to
+`setCriticalVolumes`. `getCriticalVolumeOverrides()` returns null when no volumes are set.
+
 This optional contract supports [`VCRITVIS` E300 delivery](../pvtsimulation/eclipse_e300_fluid_import.md#viscosity-only-critical-volumes-vcritvis)
 and JSON `viscosityModel.criticalVolumesCm3PerMol` reload without silently
 re-estimating the transport parameter. Configure the same effective volumes and

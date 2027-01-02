@@ -142,7 +142,7 @@ returns to that coefficient. PR-based CPA components reject `setOmegaB` with
 parameterization. SRK is outside this API's scope. No flash calls or fitting
 iterations are added to the normal initialization path.
 
-[E300](../../pvtsimulation/eclipse_e300_fluid_import) exports explicit PR
+[E300](../../pvtsimulation/eclipse_e300_fluid_import) exports the active PR
 coefficients in `OMEGAB`; reload them with the opt-in
 `EclipseFluidReadWrite.readWithPrOmegaB(...)` reader. Ordinary E300 readers retain
 their historical coefficient behavior. [JSON fluid files](../../pvtsimulation/json_fluid_format)

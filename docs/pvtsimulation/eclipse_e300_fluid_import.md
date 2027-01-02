@@ -94,15 +94,15 @@ positive, finite `OMEGAB` value to the corresponding PR component in every
 allocated phase. The overload with a `String[]` of fluid names applies the source
 block to every replicated named fluid. Provide exactly one coefficient per source
 component. A missing section leaves the model default active. The writer exports
-active PR coefficients with round-trip decimal precision whenever at least one
-component is explicitly tuned. This also preserves the exact defaults of the
-remaining components. They survive initialization and flashes when imported
+the active PR coefficient of every component with round-trip decimal precision,
+tuned or not. They survive initialization and flashes when imported
 through this opt-in reader.
 
 Ordinary `read(...)` methods preserve their established behavior of parsing and
-ignoring `OMEGAB`, including forced-CPA imports. Untuned E300 output retains its
-historical five-decimal coefficients. In particular, the exported `0.07780`
-differs slightly from the internal untuned PR default **0.077803333**. Choosing
+ignoring `OMEGAB`, including forced-CPA imports. An untuned PR fluid is written
+with the coefficient that NeqSim uses, **0.077803333**. Older NeqSim versions wrote
+`0.07780`. That small difference changed the LBC viscosity of a black oil by 0.06 %
+when the file was read with the opt-in reader. Choosing
 the opt-in reader for an old file deliberately makes its explicit coefficients
 effective and can therefore change its numerical results. The two read modes
 use distinct cache entries. SRK and CPA do not support the PR override API; the
@@ -451,6 +451,18 @@ component EOS properties. For a qualified delivery, compare the effective array,
 LBC coefficients and actual gas/oil viscosity over the declared replay grid;
 file-read success alone does not establish prediction fidelity. Regression
 coverage is in [LbcFluidRoundTripTest](../../neqsim-process/src/test/java/neqsim/thermo/util/readwrite/LbcFluidRoundTripTest.java).
+
+Calling `setViscosityModel("LBC")` on an imported fluid keeps the file's `LBCCOEF`
+and critical volumes, also after another viscosity model was used in between.
+
+### Pseudo-components named like a pure component
+
+The reader turns a name such as `C6`, `N2` or `CO2` into the database component.
+The writer therefore keeps the `_PC` ending for a pseudo-component with such a
+name: a C6 cut is written as `C6_PC`, and the pure component n-hexane as `C6`. Other
+pseudo-components are written without the ending, for example `C7`. NeqSim versions
+before this change stop with an error when they read a name that ends with `_PC`.
+In that case, rename the component in the file, for example to `C6X`.
 
 ## Reading E300 Files in NeqSim
 

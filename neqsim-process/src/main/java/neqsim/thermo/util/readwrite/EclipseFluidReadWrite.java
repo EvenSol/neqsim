@@ -20,6 +20,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import neqsim.physicalproperties.methods.commonphasephysicalproperties.viscosity.LBCViscosityMethod;
 import neqsim.thermo.ThermodynamicConstantsInterface;
+import neqsim.thermo.component.ComponentCPAInterface;
 import neqsim.thermo.component.ComponentEos;
 import neqsim.thermo.component.ComponentEosInterface;
 import neqsim.thermo.component.ComponentInterface;
@@ -67,6 +68,9 @@ public class EclipseFluidReadWrite {
           return size() > maxCacheSize;
         }
       });
+
+  /** Ending that marks a characterized pseudo-component in a component name. */
+  private static final String PSEUDO_SUFFIX = "_PC";
 
   /** Default number of parsed E300 fluids retained by the cache. */
   public static final int DEFAULT_MAX_CACHE_SIZE = 64;
@@ -908,7 +912,7 @@ public class EclipseFluidReadWrite {
           name = names.get(counter);
           Double stddensity = 0.5046 * MW.get(counter) / 1000.0 + 0.668468;
           fluid.addTBPfraction(name, ZI.get(counter), MW.get(counter) / 1000.0, stddensity);
-          name = name + "_PC";
+          name = pseudoComponentName(name);
         }
         // fluid.addComponent(name, ZI.get(counter));
         for (int i = 0; i < fluid.getMaxNumberOfPhases(); i++) {
@@ -1354,7 +1358,7 @@ public class EclipseFluidReadWrite {
             name = names.get(counter);
             Double stddensity = 0.5046 * MW.get(counter) / 1000.0 + 0.668468;
             fluid.addTBPfraction(name, ZI.get(counter), MW.get(counter) / 1000.0, stddensity);
-            name = name + "_PC";
+            name = pseudoComponentName(name);
           }
           // fluid.addComponent(name, ZI.get(counter));
           for (int i = 0; i < fluid.getMaxNumberOfPhases(); i++) {
@@ -1714,7 +1718,7 @@ public class EclipseFluidReadWrite {
     writer.write("-- Component names\n");
     writer.write("CNAMES\n");
     for (int i = 0; i < nComps; i++) {
-      String name = shortenComponentName(fluid.getComponent(i).getComponentName());
+      String name = exportComponentName(fluid.getComponent(i));
       writer.write(name + "\n");
     }
     writer.write("/\n");
@@ -1762,22 +1766,15 @@ public class EclipseFluidReadWrite {
     // OmegaB EOS parameter
     writer.write("-- OmegaB\n");
     writer.write("OMEGAB\n");
-    double omegaBDefault = eosType.startsWith("PR") ? 0.07780 : 0.08664;
-    boolean hasPrOmegaBOverrides = false;
-    if (eosType.startsWith("PR")) {
-      for (int i = 0; i < nComps; i++) {
-        if (fluid.getComponent(i) instanceof ComponentPR && ((ComponentPR) fluid.getComponent(i)).hasOmegaBOverride()) {
-          hasPrOmegaBOverrides = true;
-          break;
-        }
-      }
-    }
+    boolean pengRobinson = eosType.startsWith("PR");
+    String omegaBDefault = pengRobinson ? "0.07780" : "0.08664";
     for (int i = 0; i < nComps; i++) {
-      if (hasPrOmegaBOverrides && fluid.getComponent(i) instanceof ComponentPR) {
-        writer.write("     " + Double.toString(((ComponentPR) fluid.getComponent(i)).getOmegaB()) + "\n");
-      } else {
-        writer.write(String.format(java.util.Locale.US, "     %.5f", omegaBDefault) + "\n");
-      }
+      // The covolume follows from this number. Rounding 0.077803333 to 0.07780 changes an oil viscosity by 0.06 %.
+      // CPA components take the covolume from their association parameters, so OMEGAB has no exact value for them.
+      boolean usesOmegaB = pengRobinson && fluid.getComponent(i) instanceof ComponentPR
+          && !(fluid.getComponent(i) instanceof ComponentCPAInterface);
+      String omegaB = usesOmegaB ? formatRoundTrip(((ComponentPR) fluid.getComponent(i)).getOmegaB()) : omegaBDefault;
+      writer.write("     " + omegaB + "\n");
     }
     writer.write("/\n");
 
@@ -2027,6 +2024,33 @@ public class EclipseFluidReadWrite {
     } else {
       return "SRK"; // Default
     }
+  }
+
+  /**
+   * Name that {@code addTBPfraction} gives a pseudo-component: the part before the first "_PC", and one "_PC".
+   *
+   * @param fileName component name in the E300 file, with or without "_PC"
+   * @return name of the component in the fluid
+   */
+  private static String pseudoComponentName(String fileName) {
+    return fileName.split(PSEUDO_SUFFIX)[0] + PSEUDO_SUFFIX;
+  }
+
+  /**
+   * Finds a component name for the file that the reader turns into the same kind of component.
+   *
+   * <p>
+   * The "_PC" suffix of a pseudo-component is normally left out, so "C7_PC" becomes "C7". For a name such as "C6" that
+   * would be read as the pure component n-hexane, so the suffix is kept and the reader sees a pseudo-component.
+   * </p>
+   *
+   * @param component component to export
+   * @return name to write in the CNAMES record
+   */
+  private static String exportComponentName(ComponentInterface component) {
+    String name = shortenComponentName(component.getComponentName());
+    boolean pseudoComponent = component.isIsTBPfraction() || component.isIsPlusFraction();
+    return pseudoComponent && mapE300ComponentName(name) != null ? name + PSEUDO_SUFFIX : name;
   }
 
   /**

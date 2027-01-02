@@ -219,6 +219,15 @@ public class LBCViscosityMethod extends Viscosity {
   }
 
   /**
+   * Return the configured viscosity-only critical volumes without filling in estimates.
+   *
+   * @return copy of the volumes in cm3/mol and component order, or null when the estimation route is active
+   */
+  public double[] getCriticalVolumeOverrides() {
+    return criticalVolumeOverrides == null ? null : criticalVolumeOverrides.clone();
+  }
+
+  /**
    * Return the actual critical volume used by the LBC mixture calculation for a component.
    *
    * @param componentIndex component index in the phase

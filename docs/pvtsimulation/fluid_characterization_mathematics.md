@@ -1232,6 +1232,7 @@ SystemInterface restored = EclipseFluidReadWrite.read("sample.e300");
 The third argument is reservoir temperature in °C for RTEMP. Omitting it
 writes 100 °C. Use toE300String(fluid, 106.0) for in-memory export.
 The writer strips the internal _PC suffix, so C10-17_PC becomes C10-17.
+C6_PC keeps it, because the reader takes C6 as the pure component n-hexane.
 Map the groups by range and order before comparing the lower triangle of
 BIC with the original interaction matrix. Verify composition, EOS, volume
 correction and bubble pressure at the same temperature after import.

@@ -86,6 +86,17 @@ public abstract class PhysicalProperties implements Cloneable, ThermodynamicCons
   private String unknownViscosityModel;
   /** Last requested conductivity model name if it is not known, otherwise null. */
   private String unknownConductivityModel;
+  /** LBC settings from the last time that an active LBC model was replaced, or null if that has not happened. */
+  private LbcSettings rememberedLbcSettings;
+
+  /**
+   * Fluid-specific LBC input, which a deck or a viscosity fit supplies and the component data cannot reproduce.
+   *
+   * @param denseCoefficients five coefficients of the dense-fluid polynomial
+   * @param criticalVolumes viscosity-only critical volumes in cm3/mol and component order, or null for estimates
+   */
+  private record LbcSettings(double[] denseCoefficients, double[] criticalVolumes) implements java.io.Serializable {
+  }
 
   /**
    * Constructor for PhysicalProperties.
@@ -275,12 +286,20 @@ public abstract class PhysicalProperties implements Cloneable, ThermodynamicCons
    * Selects the viscosity method. An unknown name keeps the current method. Check {@link #getViscosityModelWarning()}
    * after the flash, because logging can be disabled and the phase can be unknown at selection time.
    *
+   * <p>
+   * Selecting LBC keeps the LBC coefficients and the viscosity-only critical volumes that were set before on this
+   * property set, for example by an E300 file, also when another model was active in between. Pass the standard
+   * coefficients to {@link #setLbcParameters(double[])} and null to
+   * {@link LBCViscosityMethod#setCriticalVolumes(double[])} to go back to an untuned LBC model.
+   * </p>
+   *
    * @param model case-sensitive model name; Letsou-Stiel requires an initialized pure liquid with 0.76 &lt;= T/Tc &lt;=
    * 0.98
    * @throws IllegalArgumentException if Letsou-Stiel is selected for an unsupported state
    */
   public void setViscosityModel(String model) {
     unknownViscosityModel = null;
+    rememberLbcSettings();
     if ("Letsou-Stiel".equals(model)) {
       LetsouStielViscosity candidate = new LetsouStielViscosity(this);
       candidate.calcViscosity();
@@ -290,7 +309,7 @@ public abstract class PhysicalProperties implements Cloneable, ThermodynamicCons
     } else if ("friction theory".equals(model)) {
       viscosityCalc = new FrictionTheoryViscosityMethod(this);
     } else if ("LBC".equals(model)) {
-      viscosityCalc = new LBCViscosityMethod(this);
+      viscosityCalc = createLbcMethod();
     } else if ("PFCT".equals(model) || "CSP".equals(model)) {
       viscosityCalc = new PFCTViscosityMethodMod86(this);
     } else if ("PFCT-Heavy-Oil".equals(model)) {
@@ -316,6 +335,41 @@ public abstract class PhysicalProperties implements Cloneable, ThermodynamicCons
     if (!warning.isEmpty()) {
       logger.warn("{}", warning);
     }
+  }
+
+  /**
+   * Stores the settings of an active LBC method before it is replaced. The BNS variant is left out, because its
+   * coefficients belong to the BNS equation of state and not to the standard LBC model.
+   */
+  private void rememberLbcSettings() {
+    if (viscosityCalc != null && viscosityCalc.getClass() == LBCViscosityMethod.class) {
+      LBCViscosityMethod active = (LBCViscosityMethod) viscosityCalc;
+      rememberedLbcSettings = new LbcSettings(active.getDenseContributionParameters(),
+          active.getCriticalVolumeOverrides());
+    }
+  }
+
+  /**
+   * Creates an LBC method with the remembered settings. Critical volumes are stored per component, so they are dropped
+   * with a warning when components were added or removed. The method then estimates them from the component data.
+   *
+   * @return LBC method bound to this property set
+   */
+  private LBCViscosityMethod createLbcMethod() {
+    LBCViscosityMethod method = new LBCViscosityMethod(this);
+    if (rememberedLbcSettings == null) {
+      return method;
+    }
+    method.setDenseContributionParameters(rememberedLbcSettings.denseCoefficients());
+    double[] volumes = rememberedLbcSettings.criticalVolumes();
+    if (volumes != null && volumes.length != phase.getNumberOfComponents()) {
+      logger.warn(
+          "The {} LBC critical volumes do not fit the {} components of the fluid and are replaced by estimates.",
+          volumes.length, phase.getNumberOfComponents());
+    } else {
+      method.setCriticalVolumes(volumes);
+    }
+    return method;
   }
 
   /**

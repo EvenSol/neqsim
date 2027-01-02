@@ -12,6 +12,7 @@ import org.junit.jupiter.api.io.TempDir;
 import neqsim.thermo.component.ComponentPR;
 import neqsim.thermo.system.SystemInterface;
 import neqsim.thermo.system.SystemPrEos;
+import neqsim.thermo.system.SystemSrkEos;
 import neqsim.thermo.system.SystemPrCPA;
 import neqsim.thermo.system.SystemUMRCPAEoS;
 import neqsim.thermodynamicoperations.ThermodynamicOperations;
@@ -50,12 +51,12 @@ class PrOmegaBFluidRoundTripTest {
   }
 
   /**
-   * Verifies untuned E300 output and legacy imports retain their historical default behavior.
+   * Verifies untuned E300 output holds the covolume coefficient that the model uses, and both readers return it.
    *
    * @throws Exception if the temporary fluid file cannot be written or read
    */
   @Test
-  void eclipseDefaultOutputAndReadStayUnchanged() throws Exception {
+  void eclipseDefaultOutputHoldsTheActiveCoefficient() throws Exception {
     SystemInterface fluid = new SystemPrEos(350.0, 100.0);
     fluid.addComponent("methane", 1.0);
     fluid.setMixingRule("classic");
@@ -63,10 +64,30 @@ class PrOmegaBFluidRoundTripTest {
     Path file = directory.resolve("default.e300");
     EclipseFluidReadWrite.write(fluid, file.toString(), 76.85);
     String content = new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
-    assertTrue(content.contains("OMEGAB\n     0.07780\n"));
+    assertTrue(content.contains("OMEGAB\n     0.077803333\n"));
     SystemInterface restored = EclipseFluidReadWrite.read(file.toString());
     assertEquals(((ComponentPR) fluid.getComponent(0)).getOmegaB(),
         ((ComponentPR) restored.getComponent(0)).getOmegaB(), 0.0);
+    assertFalse(((ComponentPR) restored.getComponent(0)).hasOmegaBOverride());
+    SystemInterface optIn = EclipseFluidReadWrite.readWithPrOmegaB(file.toString());
+    assertEquals(0.077803333, ((ComponentPR) optIn.getComponent(0)).getOmegaB(), 0.0);
+  }
+
+  /**
+   * Verifies that SRK and CPA decks keep their nominal coefficient, because it is not an input of those components.
+   */
+  @Test
+  void otherEquationsKeepTheNominalCoefficient() {
+    SystemInterface srk = new SystemSrkEos(350.0, 100.0);
+    srk.addComponent("methane", 1.0);
+    srk.setMixingRule("classic");
+    srk.init(0);
+    assertTrue(EclipseFluidReadWrite.toE300String(srk, 76.85).contains("OMEGAB\n     0.08664\n"));
+    SystemInterface cpa = new SystemPrCPA(350.0, 100.0);
+    cpa.addComponent("methane", 1.0);
+    cpa.setMixingRule(1);
+    cpa.init(0);
+    assertTrue(EclipseFluidReadWrite.toE300String(cpa, 76.85).contains("OMEGAB\n     0.07780\n"));
   }
 
   /**

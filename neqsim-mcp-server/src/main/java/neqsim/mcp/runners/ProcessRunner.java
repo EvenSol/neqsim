@@ -309,8 +309,8 @@ public class ProcessRunner {
       String reportJson = simResult.getReportJson();
 
       ProcessResult result = new ProcessResult(name, process, reportJson);
-      ResultProvenance provenance = ResultProvenance.forProcess(extractModel(normalizedJson),
-          extractMixingRule(normalizedJson), extractEquipmentCount(normalizedJson));
+      ResultProvenance provenance = ResultProvenance.forProcess(FluidModelSummary.models(process),
+          FluidModelSummary.mixingRules(process), extractEquipmentCount(normalizedJson));
       provenance.setBenchmarkTrustLevel(BenchmarkTrust.getMaturityLevel("runProcess"));
       provenance.addValidationPassed("Process simulation completed");
       UnsolvedUnits unsolved = UnsolvedUnits.of(process);
@@ -405,10 +405,9 @@ public class ProcessRunner {
     }
     String simJson = result.toJson();
 
-    String model = extractModel(normalizedJson);
-    String mixingRule = extractMixingRule(normalizedJson);
-    int equipCount = extractEquipmentCount(normalizedJson);
-    ResultProvenance provenance = ResultProvenance.forProcess(model, mixingRule, equipCount);
+    ProcessSystem solved = result.getProcessSystem();
+    ResultProvenance provenance = ResultProvenance.forProcess(FluidModelSummary.models(solved),
+        FluidModelSummary.mixingRules(solved), extractEquipmentCount(normalizedJson));
     provenance.setBenchmarkTrustLevel(BenchmarkTrust.getMaturityLevel("runProcess"));
     provenance.setComputationTimeMs(System.currentTimeMillis() - startTime);
     provenance.setConverged(!result.isError());
@@ -1659,8 +1658,8 @@ public class ProcessRunner {
           buildResult.model.isModelConverged(), readBoolean(request, "allowDrawioWarnings", false)));
     }
 
-    ResultProvenance provenance = ResultProvenance.forProcess(extractModel(normalizedJson),
-        extractMixingRule(normalizedJson), extractEquipmentCount(normalizedJson));
+    ResultProvenance provenance = ResultProvenance.forProcess(FluidModelSummary.models(buildResult.model),
+        FluidModelSummary.mixingRules(buildResult.model), extractEquipmentCount(normalizedJson));
     provenance.setBenchmarkTrustLevel(BenchmarkTrust.getMaturityLevel("runProcess"));
     provenance.setComputationTimeMs(System.currentTimeMillis() - startTime);
     provenance.setConverged(isModelSolved(buildResult.model, unsolved));
@@ -1911,8 +1910,8 @@ public class ProcessRunner {
       ProcessResult result = new ProcessResult("json-process-model", buildResult.model,
           buildResult.model.getReport_json(), buildResult.model.getProcessSystemNames());
       ApiEnvelope<ProcessResult> envelope = ApiEnvelope.success(result).withTool("runProcess");
-      ResultProvenance provenance = ResultProvenance.forProcess(extractModel(normalizedJson),
-          extractMixingRule(normalizedJson), extractEquipmentCount(normalizedJson));
+      ResultProvenance provenance = ResultProvenance.forProcess(FluidModelSummary.models(buildResult.model),
+          FluidModelSummary.mixingRules(buildResult.model), extractEquipmentCount(normalizedJson));
       provenance.setBenchmarkTrustLevel(BenchmarkTrust.getMaturityLevel("runProcess"));
       provenance.addAssumption("Multi-area ProcessModel executed from top-level JSON areas");
       UnsolvedUnits unsolved = UnsolvedUnits.of(buildResult.model);
@@ -2021,46 +2020,6 @@ public class ProcessRunner {
     if (root.has("pressureTolerance")) {
       model.setPressureTolerance(root.get("pressureTolerance").getAsDouble());
     }
-  }
-
-  /**
-   * Extracts the EOS model name from the input JSON.
-   *
-   * @param json the input JSON string
-   * @return the model name, or "SRK" as default
-   */
-  private static String extractModel(String json) {
-    try {
-      JsonObject root = JsonParser.parseString(json).getAsJsonObject();
-      if (root.has("areas") && root.get("areas").isJsonObject()) {
-        return extractAreaSummary(root.getAsJsonObject("areas"), "model", "SRK");
-      }
-      if (root.has("fluid") && root.getAsJsonObject("fluid").has("model")) {
-        return root.getAsJsonObject("fluid").get("model").getAsString();
-      }
-    } catch (Exception ignored) {
-    }
-    return "SRK";
-  }
-
-  /**
-   * Extracts the mixing rule from the input JSON.
-   *
-   * @param json the input JSON string
-   * @return the mixing rule, or "classic" as default
-   */
-  private static String extractMixingRule(String json) {
-    try {
-      JsonObject root = JsonParser.parseString(json).getAsJsonObject();
-      if (root.has("areas") && root.get("areas").isJsonObject()) {
-        return extractAreaSummary(root.getAsJsonObject("areas"), "mixingRule", "classic");
-      }
-      if (root.has("fluid") && root.getAsJsonObject("fluid").has("mixingRule")) {
-        return root.getAsJsonObject("fluid").get("mixingRule").getAsString();
-      }
-    } catch (Exception ignored) {
-    }
-    return "classic";
   }
 
   /**
@@ -2221,35 +2180,6 @@ public class ProcessRunner {
   }
 
   /**
-   * Extracts a comma-separated summary of a fluid field across all process-model areas.
-   *
-   * @param areas the areas object from a ProcessModel JSON document
-   * @param fluidField the field to extract from each area's fluid block
-   * @param defaultValue fallback value when an area omits the field
-   * @return one value, or comma-separated values when areas differ
-   */
-  private static String extractAreaSummary(JsonObject areas, String fluidField, String defaultValue) {
-    List<String> values = new ArrayList<String>();
-    for (Map.Entry<String, com.google.gson.JsonElement> entry : areas.entrySet()) {
-      if (!entry.getValue().isJsonObject()) {
-        continue;
-      }
-      JsonObject area = entry.getValue().getAsJsonObject();
-      String value = defaultValue;
-      if (area.has("fluid") && area.get("fluid").isJsonObject() && area.getAsJsonObject("fluid").has(fluidField)) {
-        value = area.getAsJsonObject("fluid").get(fluidField).getAsString();
-      }
-      if (!values.contains(value)) {
-        values.add(value);
-      }
-    }
-    if (values.isEmpty()) {
-      return defaultValue;
-    }
-    return join(values, ", ");
-  }
-
-  /**
    * Adds validation warnings to a response object.
    *
    * @param response the response object to mutate
@@ -2388,24 +2318,6 @@ public class ProcessRunner {
       array.add(value);
     }
     return array;
-  }
-
-  /**
-   * Joins string values with a delimiter.
-   *
-   * @param values values to join
-   * @param delimiter delimiter between values
-   * @return joined string
-   */
-  private static String join(List<String> values, String delimiter) {
-    StringBuilder builder = new StringBuilder();
-    for (int i = 0; i < values.size(); i++) {
-      if (i > 0) {
-        builder.append(delimiter);
-      }
-      builder.append(values.get(i));
-    }
-    return builder.toString();
   }
 
   /**

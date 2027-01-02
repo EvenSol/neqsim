@@ -396,6 +396,15 @@ Every response includes a `provenance` block:
 }
 ```
 
+For `runProcess`, `thermodynamicModel` and `mixingRule` come from the solved
+fluids, not from the request. An E300 fluid therefore shows the equation of state
+of its deck, for example `PR`, and a process with several models lists them all,
+for example `PR, CPA`. The value is `unknown` when the process was not built.
+
+In `report.<stream>.properties`, each phase has `viscosity` and
+`thermalConductivity` with their units. A model that calculates only density gives
+`viscosity status` with the text `not available` instead.
+
 Use this to:
 - **Present results with caveats** when limitations apply
 - **Select a more appropriate EOS** (e.g., switch to CPA for water systems)

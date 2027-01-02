@@ -7,7 +7,9 @@ import neqsim.process.equipment.stream.StreamInterface;
 import neqsim.process.util.report.ReportConfig;
 import neqsim.process.util.report.ReportConfig.DetailLevel;
 import neqsim.standards.gasquality.Standard_ISO6976;
+import neqsim.thermo.phase.PhaseInterface;
 import neqsim.thermo.util.readwrite.Value;
+import neqsim.util.unit.Units;
 
 /**
  * StreamResponse class.
@@ -176,6 +178,8 @@ public class StreamResponse extends BaseResponse {
                   inputStream.getFluid().getPhase(name).getEntropy(neqsim.util.unit.Units.getSymbol("entropy"))),
               neqsim.util.unit.Units.getSymbol("entropy")));
 
+      putTransportProperties(newdata, inputStream.getFluid().getPhase(name));
+
       if (name.equals("oil")) {
         newdata.put("vapor pressure reference temperature",
             new Value(Double.toString(VAPOR_PRESSURE_TEMPERATURE_C), "C"));
@@ -217,6 +221,40 @@ public class StreamResponse extends BaseResponse {
             new Value(Double.toString(inputStream.getFluid().getPhase(name).getFlowRate("Sm3/hr")), "Sm3/hr"));
       }
       properties.put(name, newdata);
+    }
+  }
+
+  /**
+   * Adds viscosity and thermal conductivity in the active units.
+   *
+   * <p>
+   * Both are zero until the physical properties of the phase are calculated, and some phases have no model for them. A
+   * value that is not positive is therefore reported as not available, and never as a result.
+   * </p>
+   *
+   * @param values properties to extend
+   * @param phase solved phase
+   */
+  private static void putTransportProperties(HashMap<String, Value> values, PhaseInterface phase) {
+    String viscosityUnit = Units.getSymbol("viscosity");
+    putPositive(values, "viscosity", phase.getViscosity(viscosityUnit), viscosityUnit);
+    String conductivityUnit = Units.getSymbol("thermal conductivity");
+    putPositive(values, "thermalConductivity", phase.getThermalConductivity(conductivityUnit), conductivityUnit);
+  }
+
+  /**
+   * Adds a positive value, or a status text when the value is zero, negative or not a number.
+   *
+   * @param values properties to extend
+   * @param name property name
+   * @param value calculated value
+   * @param unit unit of the value
+   */
+  private static void putPositive(HashMap<String, Value> values, String name, double value, String unit) {
+    if (Double.isFinite(value) && value > 0.0) {
+      values.put(name, new Value(Double.toString(value), unit));
+    } else {
+      values.put(name + " status", new Value("not available: not calculated for this phase", ""));
     }
   }
 

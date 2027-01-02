@@ -72,6 +72,16 @@ registry/snapshot API families also have their own dedicated tests. Missing inst
 ratings must remain explicit evidence gaps. Auto-sizing and default strategy limits are
 screening inputs, not vendor qualification.
 
+### Unset capacity limits in reports
+
+`CapacityConstraint.hasDesignLimit()` checks for an available upper or minimum-only design
+limit. `getDisplayDesignValue()` returns `NaN` when it is unavailable. The solver getters
+retain their numeric unset marker for compatibility.
+
+The utilization snapshot, process design report, and operational capacity evidence keep
+the constraint row and omit unavailable design and applicable limit fields. A configured
+operating limit can still appear as the applicable limit when no design limit is available.
+
 ## Plant-wide constraint registration
 
 `PlantConstraintRegistry` adds deterministic plant identity and engineering-basis metadata without

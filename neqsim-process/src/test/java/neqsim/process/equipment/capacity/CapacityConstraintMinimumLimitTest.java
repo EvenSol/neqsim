@@ -13,6 +13,21 @@ import org.junit.jupiter.api.Test;
  */
 public class CapacityConstraintMinimumLimitTest {
 
+  /** An unset display limit does not change the sentinel used by existing solvers. */
+  @Test
+  void unsetDisplayLimitPreservesSolverSentinel() {
+    CapacityConstraint constraint = new CapacityConstraint("cooler outlet temperature");
+    assertTrue(Double.isNaN(constraint.getDisplayDesignValue()));
+    assertEquals(Double.MAX_VALUE, constraint.getDesignValue());
+    assertEquals(Double.MAX_VALUE, constraint.getDesignLimit());
+    assertEquals(Double.MAX_VALUE, constraint.getApplicableLimit());
+
+    constraint.setMinValue(5.0);
+    assertEquals(5.0, constraint.getDisplayDesignValue(), 0.0);
+    constraint.setDesignValue(20.0);
+    assertEquals(20.0, constraint.getDisplayDesignValue(), 0.0);
+  }
+
   /** Verifies utilization and hard-limit behavior on both sides of a minimum. */
   @Test
   public void testHardMinimumConstraint() {

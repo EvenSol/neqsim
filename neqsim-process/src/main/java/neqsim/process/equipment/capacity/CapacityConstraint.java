@@ -1013,13 +1013,22 @@ public class CapacityConstraint implements Serializable {
   }
 
   /**
-   * Gets the display design value for reporting purposes. For minimum constraints (where designValue is MAX_VALUE),
-   * this returns the minValue instead.
+   * Checks whether a finite design limit is available, including a minimum-only limit.
    *
-   * @return the design value for display purposes
+   * @return true when the design limit is available for reporting
+   */
+  public boolean hasDesignLimit() {
+    return Double.isFinite(getDisplayDesignValue());
+  }
+
+  /**
+   * Gets the design value for reporting, including the minimum for a minimum-only constraint.
+   *
+   * @return design limit in {@link #getUnit()}, or {@link Double#NaN} when unavailable
    */
   public double getDisplayDesignValue() {
-    return getDesignLimit();
+    double limit = getDesignLimit();
+    return limit != Double.MAX_VALUE && Double.isFinite(limit) ? limit : Double.NaN;
   }
 
   /**

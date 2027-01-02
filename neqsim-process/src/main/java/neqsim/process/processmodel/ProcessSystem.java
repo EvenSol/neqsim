@@ -10793,8 +10793,12 @@ public class ProcessSystem extends SimulationBaseClass {
             co.addProperty("utilization", cu);
             co.addProperty("utilizationPercent", cu * 100.0);
             co.addProperty("current", c.getCurrentValue());
-            co.addProperty("design", c.getDisplayDesignValue());
-            co.addProperty("applicableLimit", c.getApplicableLimit());
+            if (c.hasDesignLimit()) {
+              co.addProperty("design", c.getDisplayDesignValue());
+            }
+            if (c.hasOperatingLimit() || c.hasDesignLimit()) {
+              co.addProperty("applicableLimit", c.getApplicableLimit());
+            }
             co.addProperty("applicableLimitRole", c.getApplicableLimitRole().name());
             co.addProperty("applicableLimitSource", c.getApplicableLimitSource().name());
             co.addProperty("applicableLimitSourceReference", c.getApplicableLimitSourceReference());
@@ -11264,9 +11268,13 @@ public class ProcessSystem extends SimulationBaseClass {
             com.google.gson.JsonObject constraintObj = new com.google.gson.JsonObject();
             constraintObj.addProperty("name", constraint.getName());
             constraintObj.addProperty("currentValue", constraint.getCurrentValue());
-            constraintObj.addProperty("designValue", constraint.getDisplayDesignValue());
+            if (constraint.hasDesignLimit()) {
+              constraintObj.addProperty("designValue", constraint.getDisplayDesignValue());
+            }
             constraintObj.addProperty("minimumConstraint", constraint.isMinimumConstraint());
-            constraintObj.addProperty("applicableLimit", constraint.getApplicableLimit());
+            if (constraint.hasOperatingLimit() || constraint.hasDesignLimit()) {
+              constraintObj.addProperty("applicableLimit", constraint.getApplicableLimit());
+            }
             constraintObj.addProperty("unit", constraint.getUnit());
             constraintObj.addProperty("utilization", constraint.getUtilization() * 100.0);
             constraintObj.addProperty("violated", constraint.isViolated());

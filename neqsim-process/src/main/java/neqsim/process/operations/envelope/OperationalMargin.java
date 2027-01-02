@@ -363,8 +363,12 @@ public final class OperationalMargin implements Serializable, Comparable<Operati
     json.addProperty("constraintName", constraintName);
     json.addProperty("status", status.name());
     json.addProperty("currentValue", currentValue);
-    json.addProperty("limitValue", limitValue);
-    json.addProperty("designValue", designValue);
+    if (Double.isFinite(limitValue) && limitValue != Double.MAX_VALUE) {
+      json.addProperty("limitValue", limitValue);
+    }
+    if (Double.isFinite(designValue) && designValue != Double.MAX_VALUE) {
+      json.addProperty("designValue", designValue);
+    }
     json.addProperty("applicableLimitRole", applicableLimitRole);
     json.addProperty("applicableLimitSource", applicableLimitSource);
     json.addProperty("applicableLimitSourceReference", applicableLimitSourceReference);

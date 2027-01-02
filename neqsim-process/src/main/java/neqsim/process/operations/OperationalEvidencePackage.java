@@ -408,8 +408,12 @@ public final class OperationalEvidencePackage {
     object.addProperty("type", constraint.getType().name());
     object.addProperty("severity", constraint.getSeverity().name());
     object.addProperty("currentValue", constraint.getCurrentValue());
-    object.addProperty("designValue", constraint.getDisplayDesignValue());
-    object.addProperty("applicableLimit", constraint.getApplicableLimit());
+    if (constraint.hasDesignLimit()) {
+      object.addProperty("designValue", constraint.getDisplayDesignValue());
+    }
+    if (constraint.hasOperatingLimit() || constraint.hasDesignLimit()) {
+      object.addProperty("applicableLimit", constraint.getApplicableLimit());
+    }
     object.addProperty("applicableLimitRole", constraint.getApplicableLimitRole().name());
     object.addProperty("applicableLimitSource", constraint.getApplicableLimitSource().name());
     object.addProperty("applicableLimitSourceReference", constraint.getApplicableLimitSourceReference());

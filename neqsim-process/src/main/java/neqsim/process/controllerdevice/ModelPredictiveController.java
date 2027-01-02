@@ -1420,8 +1420,10 @@ public class ModelPredictiveController extends NamedBaseClass
     return transmitter.getMeasuredValue(unit);
   }
 
+  /** {@inheritDoc} */
   @Override
   public void setControllerSetPoint(double signal) {
+    ControllerSetPointValidator.requireFinite(getName(), signal);
     this.controllerSetPoint = signal;
   }
 

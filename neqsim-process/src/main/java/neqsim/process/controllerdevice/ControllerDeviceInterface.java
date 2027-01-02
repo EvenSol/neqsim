@@ -33,21 +33,25 @@ public interface ControllerDeviceInterface extends ProcessElementInterface {
   }
 
   /**
-   * setControllerSetPoint.
+   * Sets the value that the controller steers the measured variable towards.
    *
-   * @param signal a double
+   * @param signal new set point in the unit of the controller, or of its transmitter when the controller has none
+   * @throws IllegalArgumentException if a feedback controller gets a value that is not finite; the earlier set point is
+   * kept
    */
   public void setControllerSetPoint(double signal);
 
   /**
-   * setControllerSetPoint.
+   * Sets the value that the controller steers the measured variable towards, and its unit.
    *
-   * @param signal a double
-   * @param unit a {@link java.lang.String} object
+   * @param signal new set point
+   * @param unit unit of the set point and of the measurement it is compared with
+   * @throws IllegalArgumentException if the controller refuses the value; the earlier set point and unit are kept
    */
   public default void setControllerSetPoint(double signal, String unit) {
-    setUnit(unit);
+    // The set point comes first, so that a refused value does not leave the controller with a new unit.
     setControllerSetPoint(signal);
+    setUnit(unit);
   }
 
   /**

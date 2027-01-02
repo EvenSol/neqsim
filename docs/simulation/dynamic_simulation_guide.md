@@ -359,12 +359,12 @@ Controllers require transmitters to measure process variables:
 // Level transmitter
 LevelTransmitter levelTransmitter = new LevelTransmitter("LT-100", separator);
 levelTransmitter.setMinimumValue(0.0);
-levelTransmitter.setMaximumValue(2.0);
+levelTransmitter.setMaximumValue(1.0);  // The level is a fraction of the vessel, not metres
 
 // Level controller
 ControllerDeviceBaseClass levelController = new ControllerDeviceBaseClass("LC-100");
 levelController.setTransmitter(levelTransmitter);
-levelController.setControllerSetPoint(0.5);  // 0.5 m target level
+levelController.setControllerSetPoint(0.5);  // Target level: half full
 levelController.setControllerParameters(0.5, 100.0, 0.0);  // Kp, Ti, Td
 levelController.setReverseActing(true);  // Open valve to lower level
 

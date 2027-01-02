@@ -375,6 +375,24 @@ If the set point has no unit, the error is in percent of the transmitter range
 (`setMinimumValue`, `setMaximumValue`). Output limits, anti-windup and the first step are the same
 in both cases: an error that is already there at the start only gives the integral part.
 
+A set point that the measured variable can never reach stops with an `IllegalArgumentException`, and the earlier set
+point and unit are kept:
+
+| Set point | Refused | When |
+| --- | --- | --- |
+| Any unit | NaN and infinity | In `setControllerSetPoint` |
+| `fraction` | Below 0 or above 1 | With the unit in `setControllerSetPoint`, otherwise at the first step |
+| `%` or `percent` | Below 0 or above 100 | With the unit in `setControllerSetPoint`, otherwise at the first step |
+| Pressure | Below zero absolute pressure | With the unit in `setControllerSetPoint`, otherwise at the first step |
+
+- A `LevelTransmitter` gives the level as a fraction of the vessel, so use 0.5 for 50 %, also without a unit.
+- `bar`, `barg` and the other pressure units are checked when the transmitter is a `PressureTransmitter`. With other
+  transmitters, `bar` can be a pressure difference, which may be negative.
+- After the first step, `setControllerSetPoint(value)` checks only for NaN and infinity. When the controller has a unit,
+  give it again with a new set point, and the range is checked too. Do not add a unit to a controller that runs without
+  one, because that changes the error from percent of the range to the unit itself.
+- `ModelPredictiveController` refuses NaN and infinity only.
+
 `autoTuneStepResponse(processGain, timeConstant, deadTime, tuneDerivative)` tunes from a step test
 and `autoTune(ultimateGain, ultimatePeriod, tuneDerivative)` from a test with sustained swings.
 

@@ -1,7 +1,7 @@
 ---
 name: neqsim-dynamic-simulation
 description: "Dynamic simulation guidance for NeqSim. USE WHEN: running transient simulations, modeling startup/shutdown, tuning PID controllers, analyzing pressure/level dynamics, performing blowdown/depressurization, or setting up measurement devices and control loops. Covers runTransient, DynamicProcessHelper, controller tuning, and dynamic equipment configuration."
-last_verified: "2026-12-31"
+last_verified: "2027-01-02"
 ---
 
 # Dynamic Simulation Guidance
@@ -338,9 +338,8 @@ PT100.setMaximumValue(100.0);
 PT100.setMinimumValue(0.0);
 process.add(PT100);
 
-// Level transmitter
+// Level transmitter: gives the level as a fraction of the vessel (0 to 1), never metres
 LevelTransmitter LT100 = new LevelTransmitter("LT-100", sep);
-LT100.setUnit("m");
 process.add(LT100);
 
 // Temperature transmitter
@@ -363,7 +362,7 @@ process.add(FT100);
 // level up (error > 0) -> output up -> outlet valve opens -> level falls. Setting
 // reverseActing(true) here inverts the sign and makes the loop unstable (runaway).
 ControllerDeviceInterface LC100 = new ControllerDeviceBaseClass();
-LC100.setControllerSetPoint(1.0);          // Target level = 1.0 m
+LC100.setControllerSetPoint(0.5);          // Target level = half full
 LC100.setTransmitter(LT100);              // Controlled variable
 LC100.setReverseActing(false);            // liquid-outlet level valve is direct acting
 LC100.setControllerParameters(0.5, 100.0, 10.0); // Kp, Ti (s), Td (s)
@@ -380,6 +379,10 @@ PC100.setControllerParameters(1.0, 50.0, 0.0);
 
 gasValve.addController("PC-100", PC100);
 ```
+
+`setControllerSetPoint` refuses NaN and infinity. A level above 1 (`fraction`) or 100 (`%`) and a
+negative absolute pressure are refused when the unit is given, otherwise at the first step. The
+earlier set point is kept. See [PID Controllers](../../../docs/process/controllers.md#pid-controllers).
 
 ### Controller Tuning Guidelines
 
@@ -438,10 +441,9 @@ sep.setLiquidLevel(0.30);       // start at 30 %
 
 // 4. Direct-acting level controller on the liquid OUTLET valve (see above).
 LevelTransmitter LT100 = new LevelTransmitter("LT-100", sep);
-LT100.setUnit("m");
 ControllerDeviceInterface LC100 = new ControllerDeviceBaseClass();
 LC100.setTransmitter(LT100);
-LC100.setControllerSetPoint(0.30 * sep.getInternalDiameter()); // SP in the LT unit
+LC100.setControllerSetPoint(0.30);             // 30 %, a fraction like the LT signal
 LC100.setReverseActing(false);                 // liquid-outlet level valve = direct acting
 LC100.setControllerParameters(1.0, 300.0, 0.0); // averaging level: loose Kp, long Ti, no Td
 liqValve.addController("LC-100", LC100);

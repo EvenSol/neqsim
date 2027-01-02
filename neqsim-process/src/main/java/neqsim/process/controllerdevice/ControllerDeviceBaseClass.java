@@ -167,6 +167,11 @@ public class ControllerDeviceBaseClass extends NamedBaseClass implements Control
    * is in percent of the transmitter range. Everything else is the same in both cases: the output limits, the
    * anti-windup and a first step without a jump.
    * </p>
+   *
+   * <p>
+   * The first step stops with an {@link IllegalArgumentException}, before anything changes, when the measured variable
+   * can never reach the set point, for example a level of 50 when the transmitter gives a fraction.
+   * </p>
    */
   @Override
   public void runTransient(double initResponse, double dt, UUID id) {
@@ -178,6 +183,12 @@ public class ControllerDeviceBaseClass extends NamedBaseClass implements Control
       response = initResponse;
       calcIdentifier = id;
       return;
+    }
+
+    // No earlier measurement means that this is the first step. Later steps are not checked, because the outer
+    // controller of a cascade may move the set point past a limit for a short time.
+    if (Double.isNaN(oldMeasurement)) {
+      ControllerSetPointValidator.requirePossible(getName(), controllerSetPoint, unit, transmitter);
     }
 
     double errorScale = getErrorScale();
@@ -315,15 +326,33 @@ public class ControllerDeviceBaseClass extends NamedBaseClass implements Control
     return id != null && id.equals(calcIdentifier);
   }
 
-  /** {@inheritDoc} */
+  /**
+   * {@inheritDoc}
+   *
+   * <p>
+   * The value is compared with its unit, or with that of the transmitter, at the first {@code runTransient} step,
+   * because both can be set after the set point.
+   * </p>
+   */
   @Override
   public void setControllerSetPoint(double signal) {
+    ControllerSetPointValidator.requireFinite(getName(), signal);
     this.controllerSetPoint = signal;
   }
 
-  /** {@inheritDoc} */
+  /**
+   * {@inheritDoc}
+   *
+   * <p>
+   * A value that is impossible in its unit is refused: a fraction must be from 0 to 1, a value in % or percent from 0
+   * to 100, and an absolute pressure must not be negative. With a blank unit, the unit of the transmitter is used when
+   * it is known. Other units accept every finite value.
+   * </p>
+   */
   @Override
   public void setControllerSetPoint(double signal, String unit) {
+    ControllerSetPointValidator.requireFinite(getName(), signal);
+    ControllerSetPointValidator.requirePossible(getName(), signal, unit, transmitter);
     this.controllerSetPoint = signal;
     this.unit = unit;
   }

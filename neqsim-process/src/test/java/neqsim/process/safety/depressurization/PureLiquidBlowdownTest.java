@@ -91,19 +91,19 @@ class PureLiquidBlowdownTest {
   }
 
   /**
-   * CO2 freezes at 5.2 bara. The fluid model has no state there, so the simulation must stop and say so, and must not
-   * report that a criterion is met.
+   * CO2 freezes at 5.2 bara. The fluid model has no state there, so the simulation must stop and say so. Half pressure
+   * (30 bara) and 7 barg (8 bara) were reached in solved states before that, so those answers stand.
    */
   @Test
-  void unsolvedStateNeverMeetsACriterion() {
+  void unsolvedStateStopsTheRunButKeepsEarlierAnswers() {
     DepressurizationResult result = simulator(liquid(new SystemSrkEos(283.15, 60.0), "CO2"), 0.08).run();
 
     assertFalse(result.isCompleted());
     assertTrue(result.vuFlashFallbackCount > 0);
-    assertFalse(result.halfPressureCriterionMet);
-    assertFalse(result.sevenBargCriterionMet);
+    assertTrue(result.pressureBara.get(result.pressureBara.size() - 1) > 5.0, "no state below the triple point");
+    assertTrue(result.halfPressureCriterionMet);
+    assertTrue(result.sevenBargCriterionMet);
     assertTrue(result.pressureMonotonicNonIncreasing, "all reported points are solved states");
-    assertTrue(result.summary().contains("not evaluated"), result.summary());
     assertTrue(result.summary().contains("Stopped after"), result.summary());
     assertFalse(
         result.evaluateSTS0131(new STS0131AcceptanceCriteria().setMaximumPressureAtRuptureBara(20.0)).isAcceptable());

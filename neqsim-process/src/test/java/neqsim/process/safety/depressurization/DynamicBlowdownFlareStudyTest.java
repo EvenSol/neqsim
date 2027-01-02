@@ -57,6 +57,11 @@ class DynamicBlowdownFlareStudyTest {
     assertTrue(handoff.toJson().contains("recommendedOrifice"));
 
     Map<String, Object> result = handoff.getResult();
+    Map<String, Object> source = mapValue(mapValue(result.get("sourceResults")).values().iterator().next());
+    assertEquals("NOT_EVALUATED", source.get("sevenBargCriterionStatus"),
+        "two minutes can not decide a 15 minute limit");
+    assertEquals(Boolean.FALSE, source.get("sevenBargCriterionMet"));
+    assertNotNull(source.get("halfPressureCriterionStatus"));
     Map<String, Object> combined = mapValue(result.get("combinedLoad"));
     assertTrue(((Double) combined.get("peakTotalMassFlowKgPerS")).doubleValue() > 0.0);
     Map<String, Object> flareLoad = mapValue(result.get("flareLoad"));

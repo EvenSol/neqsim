@@ -62,10 +62,25 @@ if (!result.isCompleted()) {
 }
 ```
 
-`halfPressureCriterionMet` and `sevenBargCriterionMet` are then `false` and mean "not evaluated", and
-`summary()` says so. The points before the stop are solved states and can be used, also
-`timeToHalfPressure`. A common reason is CO₂ that reaches its triple point (5.2 bara, -56.6 °C), where dry
+The points before the stop are solved states and can be used, also `timeToHalfPressure`. A common reason is CO₂ that reaches its triple point (5.2 bara, -56.6 °C), where dry
 ice forms. The model has no solid phase. `vuFlashFallbackCount` is the number of repeated steps.
+
+### Read the 15 minute criteria
+
+`getHalfPressureCriterionStatus()` and `getSevenBargCriterionStatus()` give one of three answers:
+
+| Status | Meaning |
+|--------|---------|
+| `MET` | The target was reached within 900 s. A later stop does not change this. |
+| `NOT_MET` | The target was not reached within 900 s, and the simulation covers the 900 s. |
+| `NOT_EVALUATED` | The simulation ended before 900 s without reaching the target, so the answer is unknown. |
+
+`NOT_EVALUATED` can come from a failed flash, a maximum time below 900 s, or a stop pressure above the target.
+The flags `halfPressureCriterionMet` and `sevenBargCriterionMet` are `true` only for `MET`. `summary()` shows
+"not evaluated" when that is the answer.
+
+`setStopPressure` takes Pa absolute, like the back pressure: 2 bara is `2.0e5`. With `2.0` the simulation
+continues towards vacuum and can stop there on a failed flash.
 
 A vessel can hold a pure liquid, such as CO₂, propane, ammonia or LNG. The pressure first falls quickly to
 the boiling point and then slowly while the liquid boils. The time step is divided automatically while the

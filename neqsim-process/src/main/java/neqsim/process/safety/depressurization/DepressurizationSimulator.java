@@ -68,6 +68,18 @@ public class DepressurizationSimulator implements Serializable {
     VAPOUR
   }
 
+  /** Answer to one acceptance criterion with a time limit. */
+  public enum CriterionStatus {
+    /** The target pressure was reached within the time limit. */
+    MET,
+    /** The target pressure was not reached within the time limit, and the simulation covers the whole limit. */
+    NOT_MET,
+    /** The simulation ended before the time limit without reaching the target pressure, so the answer is unknown. */
+    NOT_EVALUATED
+  }
+
+  /** Time limit of the half-pressure and 7 barg criteria in s (15 minutes). */
+  private static final double CRITERION_TIME_LIMIT_S = 900.0;
   /** Largest number of times one time step is halved when a flash fails. */
   private static final int MAX_STEP_HALVINGS = 6;
   /** Largest relative error in vessel volume and internal energy of an accepted state. */
@@ -723,8 +735,8 @@ public class DepressurizationSimulator implements Serializable {
     public int vuFlashFallbackCount;
     /**
      * Why the simulation stopped before its end, or {@code null} when it was completed. All points in the time series
-     * are solved states also when this is set, but the acceptance criteria are then not evaluated and stay
-     * {@code false}.
+     * are solved states also when this is set, so a criterion that was decided before the stop keeps its answer. See
+     * {@link #getHalfPressureCriterionStatus()} and {@link #getSevenBargCriterionStatus()}.
      */
     public String failureReason;
     /** True when at least one time step discharged the vapour phase rather than the bulk inventory. */
@@ -757,9 +769,15 @@ public class DepressurizationSimulator implements Serializable {
     /** Maximum wall metal temperature seen during blowdown (K). */
     public double maxWallTemperatureK = Double.NEGATIVE_INFINITY;
 
-    /** True if fluid pressure halved within 15 minutes (API 521 §5.20.2). */
+    /**
+     * True if fluid pressure halved within 15 minutes (API 521 §5.20.2). {@code false} means not met or not evaluated;
+     * {@link #getHalfPressureCriterionStatus()} tells which.
+     */
     public boolean halfPressureCriterionMet;
-    /** True if reached 7 barg within 15 minutes (fire case). */
+    /**
+     * True if reached 7 barg within 15 minutes (fire case). {@code false} means not met or not evaluated;
+     * {@link #getSevenBargCriterionStatus()} tells which.
+     */
     public boolean sevenBargCriterionMet;
     /** True if pressure never increases beyond numerical tolerance. */
     public boolean pressureMonotonicNonIncreasing = true;
@@ -817,11 +835,46 @@ public class DepressurizationSimulator implements Serializable {
           timeTo7BargS = interpolatedCrossingTime(i, sevenBargPa);
         }
       }
-      if (!isCompleted()) {
-        return;
+      halfPressureCriterionMet = getHalfPressureCriterionStatus() == CriterionStatus.MET;
+      sevenBargCriterionMet = getSevenBargCriterionStatus() == CriterionStatus.MET;
+    }
+
+    /**
+     * Tell whether the pressure was halved within 15 minutes (API 521 §5.20.2).
+     *
+     * @return met, not met, or not evaluated when the simulation ended too early to know
+     */
+    public CriterionStatus getHalfPressureCriterionStatus() {
+      return criterionStatus(timeToHalfPressure);
+    }
+
+    /**
+     * Tell whether 7 barg was reached within 15 minutes (fire case).
+     *
+     * @return met, not met, or not evaluated when the simulation ended too early to know
+     */
+    public CriterionStatus getSevenBargCriterionStatus() {
+      return criterionStatus(timeTo7BargS);
+    }
+
+    /**
+     * Decide a criterion from the solved part of the simulation.
+     *
+     * <p>
+     * All points in the time series are solved states. A target that was reached is therefore settled, whatever happens
+     * later. A target that was not reached is a failure only when the solved points cover the whole time limit. This
+     * holds for a simulation that stopped on a failed flash, and for one that was set to end early by the maximum time
+     * or the stop pressure.
+     *
+     * @param timeToTargetS time when the target pressure was reached in s, or NaN when it was not reached
+     * @return status of the criterion
+     */
+    private CriterionStatus criterionStatus(double timeToTargetS) {
+      if (!Double.isNaN(timeToTargetS)) {
+        return timeToTargetS <= CRITERION_TIME_LIMIT_S ? CriterionStatus.MET : CriterionStatus.NOT_MET;
       }
-      halfPressureCriterionMet = !Double.isNaN(timeToHalfPressure) && timeToHalfPressure <= 900.0;
-      sevenBargCriterionMet = !Double.isNaN(timeTo7BargS) && timeTo7BargS <= 900.0;
+      boolean wholeLimitSimulated = !time.isEmpty() && time.get(time.size() - 1) >= CRITERION_TIME_LIMIT_S;
+      return wholeLimitSimulated ? CriterionStatus.NOT_MET : CriterionStatus.NOT_EVALUATED;
     }
 
     /**
@@ -899,15 +952,22 @@ public class DepressurizationSimulator implements Serializable {
       sb.append(String.format("  Min fluid temperature   : %.2f K%n", minFluidTemperatureK));
       sb.append(String.format("  Min wall  temperature   : %.2f K%n", minWallTemperatureK));
       sb.append(String.format("  VU-flash fallbacks      : %d%n", vuFlashFallbackCount));
-      if (isCompleted()) {
-        sb.append("  Half-pressure criterion : ").append(halfPressureCriterionMet).append('\n');
-        sb.append("  7 barg criterion        : ").append(sevenBargCriterionMet).append('\n');
-      } else {
-        sb.append("  Half-pressure criterion : not evaluated\n");
-        sb.append("  7 barg criterion        : not evaluated\n");
-        sb.append("  Reason                  : ").append(failureReason).append('\n');
+      sb.append("  Half-pressure criterion : ").append(summaryText(getHalfPressureCriterionStatus())).append('\n');
+      sb.append("  7 barg criterion        : ").append(summaryText(getSevenBargCriterionStatus())).append('\n');
+      if (!isCompleted()) {
+        sb.append("  Reason for early stop   : ").append(failureReason).append('\n');
       }
       return sb.toString();
+    }
+
+    /**
+     * Text for a criterion in the summary.
+     *
+     * @param status status of the criterion
+     * @return "true", "false" or "not evaluated"
+     */
+    private static String summaryText(CriterionStatus status) {
+      return status == CriterionStatus.NOT_EVALUATED ? "not evaluated" : String.valueOf(status == CriterionStatus.MET);
     }
   }
 }

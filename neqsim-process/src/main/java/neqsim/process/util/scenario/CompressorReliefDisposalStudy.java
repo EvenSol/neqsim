@@ -578,6 +578,8 @@ public final class CompressorReliefDisposalStudy {
       metrics.put("timeTo7BargSeconds", source.get("timeTo7BargS"));
       metrics.put("halfPressureCriterionMet", source.get("halfPressureCriterionMet"));
       metrics.put("sevenBargCriterionMet", source.get("sevenBargCriterionMet"));
+      metrics.put("halfPressureCriterionStatus", source.get("halfPressureCriterionStatus"));
+      metrics.put("sevenBargCriterionStatus", source.get("sevenBargCriterionStatus"));
       metrics.put("minimumFluidTemperatureK", source.get("minFluidTemperatureK"));
       metrics.put("minimumWallTemperatureK", source.get("minWallTemperatureK"));
       metrics.put("headerMach", combined.get("headerMach"));

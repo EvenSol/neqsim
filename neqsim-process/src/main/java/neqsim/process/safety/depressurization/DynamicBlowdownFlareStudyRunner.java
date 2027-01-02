@@ -357,6 +357,8 @@ public final class DynamicBlowdownFlareStudyRunner implements Serializable {
     map.put("totalMassDischargedKg", Double.valueOf(totalDischarged(result)));
     map.put("halfPressureCriterionMet", Boolean.valueOf(result.halfPressureCriterionMet));
     map.put("sevenBargCriterionMet", Boolean.valueOf(result.sevenBargCriterionMet));
+    map.put("halfPressureCriterionStatus", result.getHalfPressureCriterionStatus().name());
+    map.put("sevenBargCriterionStatus", result.getSevenBargCriterionStatus().name());
     Map<String, Object> profile = new LinkedHashMap<String, Object>();
     profile.put("timeS", result.time);
     profile.put("pressureBara", result.pressureBara);

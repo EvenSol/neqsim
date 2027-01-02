@@ -1,8 +1,8 @@
 ---
 name: neqsim-depressurization-mdmt
-version: "1.1.2"
+version: "1.1.3"
 description: "Emergency depressurization (blowdown) per API 521 and MDMT assessment per ASME UCS-66 / API 579 / EN 13445 with a VU-flash transient model. USE WHEN: sizing a blowdown valve, producing a P-vs-time curve under fire or depressurization, checking MDMT against blowdown end-temperature, supplying relief/flare source terms, or separating blowdown from trapped-liquid rupture. Anchors on DepressurizationSimulator and MDMTCalculator."
-last_verified: "2026-12-29"
+last_verified: "2027-01-02"
 requires:
   java_packages:
     - neqsim.process.safety.depressurization
@@ -79,9 +79,12 @@ volume is held constant, so each step is a consistent thermodynamic state. Witho
 temperature is the fluid temperature, which is much colder than a thick steel wall gets.
 
 **Always check `result.isCompleted()` before you report a criterion.** When a state can not be solved, even
-with shorter time steps, the simulation stops, both criteria are `false` ("not evaluated") and
-`result.failureReason` says when and where. Do not report that as a failed criterion. Report the points before
-the stop and the reason. For CO₂ the usual reason is the triple point (5.2 bara), where dry ice forms and the
+with shorter time steps, the simulation stops and `result.failureReason` says when and where. Report the points
+before the stop and the reason. Read the criteria with `result.getHalfPressureCriterionStatus()` and
+`result.getSevenBargCriterionStatus()`: `MET` and `NOT_MET` are settled answers, also when the run stopped later.
+`NOT_EVALUATED` means that the run ended before 900 s without reaching the target; do not report it as a failed
+criterion. The boolean flags are `false` for both `NOT_MET` and `NOT_EVALUATED`. `setStopPressure` takes Pa
+absolute (2 bara is `2.0e5`). For CO₂ the usual reason is the triple point (5.2 bara), where dry ice forms and the
 fluid model ends. For `VesselDepressurization`, check that `getFailedFlashSteps()` is 0.
 
 Vessels with a pure liquid (CO₂, propane, ammonia, LNG) are supported. NeqSim 3.32.0 and earlier gave pressure
@@ -130,7 +133,8 @@ for (int i = 0; i < 12; i++) {
 double orificeDiameterM = largeM;
 ```
 
-Start `gas` in the initial state here, not after a `run()`, and check that the largest diameter meets the target.
+A trial with the status `NOT_EVALUATED` has no answer: stop the sizing and find the reason instead of trying a
+larger orifice. Start `gas` in the initial state here, not after a `run()`, and check that the largest diameter meets the target.
 
 4. Run the final size with `setWall` and check the coldest wall temperature against the MDMT (Method 3).
 
